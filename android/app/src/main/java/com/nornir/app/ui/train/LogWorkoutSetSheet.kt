@@ -45,7 +45,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.nornir.app.ui.theme.NornirModalSheet
+import com.nornir.app.ui.theme.rememberSheetBodyScrollBlocker
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -327,15 +329,16 @@ fun LogWorkoutSetSheet(
     val showTopPhasePicker = initialEquipment == null &&
         !(selectedPhase == WorkoutPhase.STRENGTH && selectedEquipment != null)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
+
+    NornirModalSheet(
+        onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.92f)
+                .nestedScroll(scrollBlocker)
         ) {
             // Sheet header bar
             Row(

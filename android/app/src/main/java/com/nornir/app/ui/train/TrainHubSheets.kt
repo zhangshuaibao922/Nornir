@@ -45,7 +45,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.nornir.app.ui.theme.NornirModalSheet
+import com.nornir.app.ui.theme.rememberSheetBodyScrollBlocker
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -197,10 +200,10 @@ fun WorkoutTaskBuilderSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
+
+    NornirModalSheet(
+        onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
@@ -245,6 +248,7 @@ fun WorkoutTaskBuilderSheet(
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .nestedScroll(scrollBlocker)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -712,10 +716,10 @@ fun WeeklyPlanEditorSheet(
         )
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
+
+    NornirModalSheet(
+        onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
@@ -799,6 +803,7 @@ fun WeeklyPlanEditorSheet(
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .nestedScroll(scrollBlocker)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1042,12 +1047,12 @@ fun MonthlyHistorySheet(
         (completedDayKeys + legacyDayKeys).count { it.startsWith(prefix) }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = MaterialTheme.colorScheme.background) {
+    NornirModalSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .navigationBarsPadding(),
+                .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1136,15 +1141,18 @@ fun TemplateManagerSheet(
     onEditTemplate: (WorkoutTemplateEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
+    val app = remember(context) { NornirApplication.from(context) }
+    val scope = rememberCoroutineScope()
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
+    var templatePendingDelete by remember { mutableStateOf<WorkoutTemplateEntity?>(null) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = MaterialTheme.colorScheme.background) {
+    NornirModalSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.80f)
-                .padding(horizontal = 16.dp)
-                .navigationBarsPadding(),
+                .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1154,8 +1162,16 @@ fun TemplateManagerSheet(
                     Text("新建", fontWeight = FontWeight.SemiBold, color = NornirColors.TrainAccent)
                 }
             }
-            Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .nestedScroll(scrollBlocker)
+                        .verticalScroll(rememberScrollState())
+                ) {
                     templates.forEachIndexed { idx, tpl ->
                         val count = remember(tpl.itemsJson) { tpl.decodedItems().size }
                         if (idx > 0) HorizontalDivider(modifier = Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
@@ -1163,7 +1179,7 @@ fun TemplateManagerSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onDismiss(); onEditTemplate(tpl) }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1171,12 +1187,42 @@ fun TemplateManagerSheet(
                                 Text(tpl.subtitle.ifBlank { "$count 个动作" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Text("$count 动作", style = MaterialTheme.typography.labelMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            IconButton(
+                                onClick = { templatePendingDelete = tpl },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = "删除模板",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                             Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
                         }
                     }
                 }
             }
+            Spacer(Modifier.height(12.dp))
         }
+    }
+
+    templatePendingDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { templatePendingDelete = null },
+            title = { Text("删除训练模板？") },
+            text = { Text("确认删除「${target.name}」吗？已有训练记录不受影响。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val toDel = target
+                    templatePendingDelete = null
+                    scope.launch { app.database.workoutTemplateDao().deleteTemplate(toDel) }
+                }) { Text("删除", color = NornirColors.Coral, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { templatePendingDelete = null }) { Text("取消") }
+            }
+        )
     }
 }
 
@@ -1231,7 +1277,9 @@ fun WorkoutInsightsSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = MaterialTheme.colorScheme.background) {
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
+
+    NornirModalSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1251,6 +1299,7 @@ fun WorkoutInsightsSheet(
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .nestedScroll(scrollBlocker)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)

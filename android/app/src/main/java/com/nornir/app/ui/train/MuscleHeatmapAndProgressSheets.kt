@@ -27,7 +27,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.nornir.app.ui.theme.NornirModalSheet
+import com.nornir.app.ui.theme.rememberSheetBodyScrollBlocker
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -389,10 +392,10 @@ fun ExerciseHistorySheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
+
+    NornirModalSheet(
+        onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
@@ -419,6 +422,7 @@ fun ExerciseHistorySheet(
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .nestedScroll(scrollBlocker)
                     .verticalScroll(rememberScrollState())
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -443,6 +447,49 @@ fun ExerciseHistorySheet(
                                 ExerciseKpiTile("累计距离", "${WorkoutSetLogEntity.cleanNumber(totalDist)} km", MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
                             } else {
                                 ExerciseKpiTile("平均单次", "${WorkoutSetLogEntity.cleanNumber(avgMins)} 分钟", MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    // Recent 14-session timed duration bar chart (matching iOS timedDurationChartCard)
+                    val recentTimedBars = remember(timedMatchedLogs) {
+                        timedMatchedLogs.take(14).reversed()
+                    }
+                    if (recentTimedBars.size >= 2) {
+                        val maxDur = recentTimedBars.maxOfOrNull { it.durationMinutes }?.coerceAtLeast(1.0) ?: 1.0
+                        NornirCard(contentPadding = PaddingValues(14.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("近期时长趋势", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Spacer(Modifier.weight(1f))
+                                    Text("最近 ${recentTimedBars.size} 次（分钟）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(100.dp)
+                                ) {
+                                    val n = recentTimedBars.size
+                                    val gap = 6.dp.toPx()
+                                    val barW = ((size.width - gap * (n - 1)) / n).coerceAtLeast(6f)
+                                    recentTimedBars.forEachIndexed { idx, log ->
+                                        val mins = log.durationMinutes.coerceAtLeast(0.0)
+                                        val ratio = (mins / maxDur).toFloat().coerceIn(0f, 1f)
+                                        val barH = if (mins > 0.0) maxOf(6.dp.toPx(), size.height * ratio) else 3.dp.toPx()
+                                        val x = idx * (barW + gap)
+                                        val isLatest = idx == n - 1
+                                        drawRoundRect(
+                                            color = if (isLatest) accentColor else accentColor.copy(alpha = 0.45f),
+                                            topLeft = Offset(x, size.height - barH),
+                                            size = Size(barW, barH),
+                                            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                                        )
+                                    }
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(recentTimedBars.first().dayKey.takeLast(5), style = MaterialTheme.typography.labelSmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(recentTimedBars.last().dayKey.takeLast(5), style = MaterialTheme.typography.labelSmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }

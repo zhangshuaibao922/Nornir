@@ -35,7 +35,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.nornir.app.ui.theme.NornirModalSheet
+import com.nornir.app.ui.theme.rememberSheetBodyScrollBlocker
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -95,10 +97,10 @@ fun EquipmentCatalogSheet(
         categories.filter { showArchived || !it.isArchived }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
+
+    NornirModalSheet(
+        onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
@@ -147,7 +149,8 @@ fun EquipmentCatalogSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
+                    .weight(1f)
+                    .nestedScroll(scrollBlocker),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -371,124 +374,151 @@ fun AddEquipmentDialog(
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("新增训练项目") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
+
+    NornirModalSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.88f)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("名称（如：悍马斜推胸机 / 爬坡机 / 泡沫轴）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
+                TextButton(onClick = onDismiss) { Text("取消") }
                 Text(
-                    "所属分类",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    "新增训练项目",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    categories.forEach { cat ->
-                        val active = categoryKey == cat.remoteKey
-                        Surface(
-                            shape = CircleShape,
-                            color = if (active) NornirColors.categoryColor(cat.colorToken)
-                            else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { applyCategoryDefaults(cat.remoteKey) }
-                        ) {
-                            Text(
-                                cat.name,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                TextButton(
+                    enabled = name.trim().isNotEmpty() && categoryKey.isNotEmpty(),
+                    onClick = {
+                        scope.launch {
+                            EquipmentCatalogSeeder.addCustomEquipment(
+                                name = name,
+                                categoryKey = categoryKey,
+                                unit = unit,
+                                increment = increment,
+                                isBodyweight = isBodyweight,
+                                equipmentDao = app.database.equipmentDao()
                             )
                         }
+                        onDismiss()
                     }
-                }
+                ) { Text("保存", fontWeight = FontWeight.Bold) }
+            }
 
-                Text(
-                    "默认单位",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                val units = listOf("kg" to "kg", "lb" to "lb", "片" to "片", "min" to "分钟")
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    units.forEachIndexed { idx, (code, label) ->
-                        SegmentedButton(
-                            selected = unit == code,
-                            onClick = { unit = code },
-                            shape = SegmentedButtonDefaults.itemShape(idx, units.size),
-                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .nestedScroll(scrollBlocker)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                NornirCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            label = { Text("名称（如：悍马斜推胸机 / 爬坡机 / 泡沫轴）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
                         )
-                    }
-                }
 
-                if (unit != "min") {
-                    Text(
-                        "默认步长",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    val incs = listOf(1.0, 2.5, 5.0, 10.0)
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        incs.forEachIndexed { idx, v ->
-                            SegmentedButton(
-                                selected = increment == v,
-                                onClick = { increment = v },
-                                shape = SegmentedButtonDefaults.itemShape(idx, incs.size),
-                                label = { Text(WorkoutSetLogEntity.cleanNumber(v), style = MaterialTheme.typography.labelSmall) }
-                            )
+                        Text(
+                            "所属分类",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            categories.forEach { cat ->
+                                val active = categoryKey == cat.remoteKey
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (active) NornirColors.categoryColor(cat.colorToken)
+                                    else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { applyCategoryDefaults(cat.remoteKey) }
+                                ) {
+                                    Text(
+                                        cat.name,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
                         }
-                    }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("默认自重训练", style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.weight(1f))
-                        Switch(checked = isBodyweight, onCheckedChange = { isBodyweight = it })
+                        Text(
+                            "默认单位",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        val units = listOf("kg" to "kg", "lb" to "lb", "片" to "片", "min" to "分钟")
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            units.forEachIndexed { idx, (code, label) ->
+                                SegmentedButton(
+                                    selected = unit == code,
+                                    onClick = { unit = code },
+                                    shape = SegmentedButtonDefaults.itemShape(idx, units.size),
+                                    icon = {},
+                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+
+                        if (unit != "min") {
+                            Text(
+                                "默认步长",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            val incs = listOf(1.0, 2.5, 5.0, 10.0)
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                incs.forEachIndexed { idx, v ->
+                                    SegmentedButton(
+                                        selected = increment == v,
+                                        onClick = { increment = v },
+                                        shape = SegmentedButtonDefaults.itemShape(idx, incs.size),
+                                        icon = {},
+                                        label = { Text(WorkoutSetLogEntity.cleanNumber(v), style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("默认自重训练", style = MaterialTheme.typography.bodyMedium)
+                                Spacer(Modifier.weight(1f))
+                                Switch(checked = isBodyweight, onCheckedChange = { isBodyweight = it })
+                            }
+                        }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = name.trim().isNotEmpty() && categoryKey.isNotEmpty(),
-                onClick = {
-                    scope.launch {
-                        EquipmentCatalogSeeder.addCustomEquipment(
-                            name = name,
-                            categoryKey = categoryKey,
-                            unit = unit,
-                            increment = increment,
-                            isBodyweight = isBodyweight,
-                            equipmentDao = app.database.equipmentDao()
-                        )
-                    }
-                    onDismiss()
-                }
-            ) { Text("保存") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
         }
-    )
+    }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AddCategoryDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val app = remember(context) { NornirApplication.from(context) }
     val scope = rememberCoroutineScope()
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
 
     var name by remember { mutableStateOf("") }
     var colorToken by remember { mutableStateOf("mint") }
@@ -505,72 +535,93 @@ fun AddCategoryDialog(onDismiss: () -> Unit) {
         "figure.cooldown"
     )
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("新增器械分类") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("分类名称（如：臀部 / 专项拉伸）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+    NornirModalSheet(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onDismiss) { Text("取消") }
+                Text(
+                    "新增器械分类",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
                 )
-                Text("标签颜色", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    colorOptions.forEach { token ->
-                        val color = NornirColors.categoryColor(token)
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(color)
-                                .clickable { colorToken = token },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (colorToken == token) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                TextButton(
+                    enabled = name.trim().isNotEmpty(),
+                    onClick = {
+                        scope.launch {
+                            EquipmentCatalogSeeder.addCustomCategory(
+                                name = name,
+                                colorToken = colorToken,
+                                symbolName = symbolName,
+                                equipmentDao = app.database.equipmentDao()
+                            )
+                        }
+                        onDismiss()
+                    }
+                ) { Text("保存", fontWeight = FontWeight.Bold) }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .nestedScroll(scrollBlocker)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                NornirCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            label = { Text("分类名称（如：臀部 / 专项拉伸）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text("标签颜色", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            colorOptions.forEach { token ->
+                                val color = NornirColors.categoryColor(token)
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(color)
+                                        .clickable { colorToken = token },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (colorToken == token) {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                        Text("图标", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            symbolOptions.forEach { sym ->
+                                val active = symbolName == sym
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (active) NornirColors.TrainAccent.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                        .clickable { symbolName = sym },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(NornirIcons.equipment(sym), contentDescription = null, modifier = Modifier.size(20.dp))
+                                }
                             }
                         }
                     }
                 }
-                Text("图标", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    symbolOptions.forEach { sym ->
-                        val active = symbolName == sym
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (active) NornirColors.TrainAccent.copy(alpha = 0.2f) else Color.Transparent)
-                                .clickable { symbolName = sym },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(NornirIcons.equipment(sym), contentDescription = null, modifier = Modifier.size(20.dp))
-                        }
-                    }
-                }
+                Spacer(Modifier.height(12.dp))
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = name.trim().isNotEmpty(),
-                onClick = {
-                    scope.launch {
-                        EquipmentCatalogSeeder.addCustomCategory(
-                            name = name,
-                            colorToken = colorToken,
-                            symbolName = symbolName,
-                            equipmentDao = app.database.equipmentDao()
-                        )
-                    }
-                    onDismiss()
-                }
-            ) { Text("保存") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
         }
-    )
+    }
 }

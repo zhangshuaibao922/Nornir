@@ -2496,12 +2496,11 @@ object AssistantConversationStore {
                     break
                 }
 
-                val assistantWire = buildJsonObject {
-                    put("role", "assistant")
-                    if (response.content.isNotEmpty()) put("content", response.content)
-                    if (response.reasoningContent.isNotEmpty()) put("reasoning_content", response.reasoningContent)
-                    put("tool_calls", buildJsonArray {
-                        response.toolCalls.forEach { call ->
+                val toolCallsWire = buildJsonArray {
+                    response.toolCalls.forEach { call ->
+                        if (call.rawToolCallJson != null) {
+                            add(call.rawToolCallJson)
+                        } else {
                             add(buildJsonObject {
                                 put("id", call.id)
                                 put("type", "function")
@@ -2511,12 +2510,20 @@ object AssistantConversationStore {
                                 })
                             })
                         }
-                    })
+                    }
+                }
+                val assistantWire = buildJsonObject {
+                    put("role", "assistant")
+                    if (response.content.isNotEmpty()) put("content", response.content)
+                    if (response.reasoningContent.isNotEmpty()) put("reasoning_content", response.reasoningContent)
+                    if (response.extraContentJson != null) put("extra_content", response.extraContentJson)
+                    put("tool_calls", toolCallsWire)
                 }
                 val historyAssistantWire = buildJsonObject {
                     put("role", "assistant")
                     if (response.content.isNotEmpty()) put("content", response.content)
-                    put("tool_calls", assistantWire["tool_calls"]!!)
+                    if (response.extraContentJson != null) put("extra_content", response.extraContentJson)
+                    put("tool_calls", toolCallsWire)
                 }
                 workingMessages.add(assistantWire)
                 apiHistory.add(historyAssistantWire)

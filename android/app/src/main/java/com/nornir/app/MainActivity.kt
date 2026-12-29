@@ -9,27 +9,20 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Restaurant
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -39,6 +32,7 @@ import com.nornir.app.ui.meals.MealsScreen
 import com.nornir.app.ui.settings.SettingsSheet
 import com.nornir.app.ui.spend.SpendScreen
 import com.nornir.app.ui.theme.NornirColors
+import com.nornir.app.ui.theme.NornirFloatingBottomBar
 import com.nornir.app.ui.theme.NornirTheme
 import com.nornir.app.ui.train.TrainScreen
 import kotlinx.coroutines.launch
@@ -148,40 +142,11 @@ class MainActivity : ComponentActivity() {
                 } else {
                     val orderedTabs = navPrefs?.tabOrder ?: NornirTab.defaultOrder
 
-                    Scaffold(
-                        containerColor = MaterialTheme.colorScheme.background,
-                        bottomBar = {
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface
-                            ) {
-                                orderedTabs.forEach { tab ->
-                                    key(tab.rawValue) {
-                                        val selected = currentTab == tab
-                                        NavigationBarItem(
-                                            selected = selected,
-                                            onClick = {
-                                                activeTab = tab
-                                                hasResolvedInitialTab = true
-                                                scope.launch { app.configStore.recordManualTabSelection(tab) }
-                                            },
-                                            icon = { Icon(tab.icon, contentDescription = tab.title) },
-                                            label = { Text(tab.title) },
-                                            colors = NavigationBarItemDefaults.colors(
-                                                selectedIconColor = accent,
-                                                selectedTextColor = accent,
-                                                indicatorColor = accent.copy(alpha = 0.14f)
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    ) { innerPadding ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(bottom = innerPadding.calculateBottomPadding())
-                        ) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
                             when (currentTab) {
                                 NornirTab.TRAIN -> TrainScreen(
                                     selectedDate = sharedDate,
@@ -217,6 +182,20 @@ class MainActivity : ComponentActivity() {
                                     onConsumeQuickAdd = { pendingQuickSpend = false }
                                 )
                             }
+
+                            NornirFloatingBottomBar(
+                                tabs = orderedTabs,
+                                currentTab = currentTab,
+                                titleFor = { it.title },
+                                iconFor = { it.icon },
+                                accentFor = { it.accentColor },
+                                onSelectTab = { tab ->
+                                    activeTab = tab
+                                    hasResolvedInitialTab = true
+                                    scope.launch { app.configStore.recordManualTabSelection(tab) }
+                                },
+                                modifier = Modifier.align(Alignment.BottomCenter)
+                            )
                         }
 
                         if (showSettings) {
@@ -274,6 +253,10 @@ class MainActivity : ComponentActivity() {
             when (widgetTarget) {
                 "meals" -> {
                     activeTab = NornirTab.MEALS
+                    hasResolvedInitialTab = true
+                }
+                "spend" -> {
+                    activeTab = NornirTab.SPEND
                     hasResolvedInitialTab = true
                 }
                 "train_active" -> {

@@ -859,6 +859,84 @@ class NornirCoreTests {
         assertEquals(com.nornir.app.domain.NonoMilestoneTier.FIRE, com.nornir.app.domain.NonoMilestoneTier.forTrainingDays(10))
         assertEquals(com.nornir.app.domain.NonoMilestoneTier.LEGEND, com.nornir.app.domain.NonoMilestoneTier.forTrainingDays(20))
     }
+
+    @Test
+    fun testBarcodeLookupHonestNotFoundAndLabelConversion() {
+        // Unlisted Chinese barcode (e.g. Mingren soda water) must return null — never fake 450 kcal!
+        val notFoundJson = """{"code":"6938309713465","status":0,"status_verbose":"product not found"}"""
+        assertNull(com.nornir.app.domain.BarcodeFoodLookup.parseOpenFoodFactsResponse("6938309713465", notFoundJson))
+
+        // Valid Open Food Facts response parses real serving nutrition accurately
+        val cocaJson = """
+            {
+              "code": "5449000000996",
+              "status": 1,
+              "product": {
+                "brands": "Coca-Cola",
+                "product_name": "Original Taste",
+                "quantity": "330 ml",
+                "serving_size": "330 ml",
+                "nutriments": {
+                  "energy-kcal_serving": 145,
+                  "proteins_serving": 0,
+                  "carbohydrates_serving": 36,
+                  "fat_serving": 0
+                }
+              }
+            }
+        """.trimIndent()
+        val parsed = com.nornir.app.domain.BarcodeFoodLookup.parseOpenFoodFactsResponse("5449000000996", cocaJson)
+        assertNotNull(parsed)
+        assertEquals(145.0, parsed!!.calories, 0.01)
+        assertEquals(0.0, parsed.proteinGrams, 0.01)
+        assertEquals(36.0, parsed.carbsGrams, 0.01)
+        assertEquals(0.0, parsed.fatGrams, 0.01)
+
+        // Nutrition label kJ -> kcal conversion: 34 kJ/100mL, 2.0g carbs/100mL, 500mL bottle => ~41 kcal, 10g carbs
+        val converted = com.nornir.app.domain.BarcodeFoodLookup.computeFromNutritionLabel(
+            energyPer100 = 34.0,
+            energyIsKj = true,
+            proteinPer100 = 0.0,
+            carbsPer100 = 2.0,
+            fatPer100 = 0.0,
+            netAmount = 500.0
+        )
+        assertEquals(41.0, converted.calories, 0.01)
+        assertEquals(10.0, converted.carbsGrams, 0.01)
+        assertEquals(0.0, converted.proteinGrams, 0.01)
+        assertEquals(0.0, converted.fatGrams, 0.01)
+    }
+
+    @Test
+    fun testGeminiThoughtSignaturePreservedOnToolCall() {
+        val rawCall = kotlinx.serialization.json.buildJsonObject {
+            put("id", kotlinx.serialization.json.JsonPrimitive("call_gemini_1"))
+            put("type", kotlinx.serialization.json.JsonPrimitive("function"))
+            put("function", kotlinx.serialization.json.buildJsonObject {
+                put("name", kotlinx.serialization.json.JsonPrimitive("log_completed_workout"))
+                put("arguments", kotlinx.serialization.json.JsonPrimitive("{}"))
+            })
+            put("extra_content", kotlinx.serialization.json.buildJsonObject {
+                put("google", kotlinx.serialization.json.buildJsonObject {
+                    put("thought_signature", kotlinx.serialization.json.JsonPrimitive("sig_abc123"))
+                })
+            })
+        }
+        val call = com.nornir.app.domain.AIChatToolCall(
+            id = "call_gemini_1",
+            name = "log_completed_workout",
+            argumentsJson = "{}",
+            rawToolCallJson = rawCall
+        )
+        val sig = call.rawToolCallJson
+            ?.get("extra_content")
+            ?.let { it as kotlinx.serialization.json.JsonObject }
+            ?.get("google")
+            ?.let { it as kotlinx.serialization.json.JsonObject }
+            ?.get("thought_signature")
+            ?.let { (it as kotlinx.serialization.json.JsonPrimitive).content }
+        assertEquals("sig_abc123", sig)
+    }
 }
 
 private class InMemoryExpenseDao : ExpenseDao {

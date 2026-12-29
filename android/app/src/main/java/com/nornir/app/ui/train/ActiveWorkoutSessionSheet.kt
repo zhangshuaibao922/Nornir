@@ -33,7 +33,13 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.nornir.app.ui.theme.NornirModalSheet
+import com.nornir.app.ui.theme.rememberSheetBodyScrollBlocker
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Remove
@@ -584,13 +590,15 @@ fun ActiveWorkoutSessionSheet(
         (totalActualDone.toFloat() / denom.toFloat()).coerceIn(0f, 1f)
     }
 
-    ModalBottomSheet(
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showDeleteSessionConfirm by remember { mutableStateOf(false) }
+
+    NornirModalSheet(
         onDismissRequest = {
             persistDraftItems()
             onDismiss()
-        },
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+        }
     ) {
         Column(
             modifier = Modifier
@@ -620,11 +628,27 @@ fun ActiveWorkoutSessionSheet(
                     Icon(Icons.Rounded.Add, contentDescription = null, tint = NornirColors.TrainAccent, modifier = Modifier.size(18.dp))
                     Text("动作", color = NornirColors.TrainAccent, fontWeight = FontWeight.SemiBold)
                 }
+                Box {
+                    IconButton(onClick = { showOverflowMenu = true }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多操作", tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                    DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("删除本次训练", color = NornirColors.Coral) },
+                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = NornirColors.Coral) },
+                            onClick = {
+                                showOverflowMenu = false
+                                showDeleteSessionConfirm = true
+                            }
+                        )
+                    }
+                }
             }
 
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .nestedScroll(scrollBlocker)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -792,6 +816,40 @@ fun ActiveWorkoutSessionSheet(
                 }
             }
         }
+    }
+
+    if (showDeleteSessionConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteSessionConfirm = false },
+            title = { Text("确认删除本次训练？") },
+            text = { Text("将删除「${currentSession.title.ifBlank { "本次训练" }}」及已打卡的所有组数记录，并自动重算个人纪录。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteSessionConfirm = false
+                    scope.launch {
+                        val linked = app.database.workoutDao().getLogsForDay(currentSession.dayKey)
+                            .filter { it.sessionId == currentSession.id }
+                        val affected = linked.filter { it.phase == WorkoutPhase.STRENGTH }
+                            .map { it.equipmentKey to it.unit }
+                            .toSet()
+                        app.database.withTransaction {
+                            linked.forEach { app.database.workoutDao().deleteLog(it) }
+                            app.database.workoutDao().deleteSession(currentSession)
+                            val remaining = app.database.workoutDao().getAllLogs()
+                            val prChanges = affected.flatMap { (k, u) -> WorkoutPlanResolver.recomputedPRLogs(k, u, remaining) }
+                            if (prChanges.isNotEmpty()) app.database.workoutDao().insertLogs(prChanges)
+                        }
+                        DayKeyFormatter.dateFromDayKey(currentSession.dayKey)?.let { d ->
+                            app.calendarSyncManager.syncWorkoutDay(d, app.database.workoutDao().getLogsForDay(currentSession.dayKey))
+                        }
+                        onDismiss()
+                    }
+                }) { Text("删除训练", color = NornirColors.Coral, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteSessionConfirm = false }) { Text("取消") }
+            }
+        )
     }
 
     if (showPartialFinishDialog) {
@@ -1190,10 +1248,10 @@ fun CompletedWorkoutEditorSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
+
+    NornirModalSheet(
+        onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
@@ -1251,6 +1309,7 @@ fun CompletedWorkoutEditorSheet(
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .nestedScroll(scrollBlocker)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1428,10 +1487,10 @@ fun SessionExercisePickerSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
+
+    NornirModalSheet(
+        onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
@@ -1474,7 +1533,7 @@ fun SessionExercisePickerSheet(
             Spacer(Modifier.height(8.dp))
 
             LazyColumn(
-                modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
+                modifier = Modifier.weight(1f).nestedScroll(scrollBlocker).padding(horizontal = 16.dp),
                 contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -1643,10 +1702,10 @@ fun WorkoutTemplateEditorSheet(
     }
     var showPicker by remember { mutableStateOf(false) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
+
+    NornirModalSheet(
+        onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
@@ -1705,7 +1764,7 @@ fun WorkoutTemplateEditorSheet(
             Text("包含动作（${items.size}）", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             LazyColumn(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).nestedScroll(scrollBlocker),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = 24.dp)
             ) {
@@ -1713,7 +1772,7 @@ fun WorkoutTemplateEditorSheet(
                     val item = items[idx]
                     Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -1723,15 +1782,39 @@ fun WorkoutTemplateEditorSheet(
                             if (item.defaultUnit != "min") {
                                 IconButton(
                                     onClick = { if (item.targetSets > 1) items[idx] = item.copy(targetSets = item.targetSets - 1) },
-                                    modifier = Modifier.size(30.dp)
+                                    modifier = Modifier.size(28.dp)
                                 ) { Icon(Icons.Rounded.Remove, contentDescription = "减少组数", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp)) }
                                 Text("${item.targetSets}", style = MaterialTheme.typography.bodyMedium.tabular(), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                                 IconButton(
                                     onClick = { if (item.targetSets < 10) items[idx] = item.copy(targetSets = item.targetSets + 1) },
-                                    modifier = Modifier.size(30.dp)
+                                    modifier = Modifier.size(28.dp)
                                 ) { Icon(Icons.Rounded.Add, contentDescription = "增加组数", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp)) }
                             }
-                            IconButton(onClick = { items.removeAt(idx) }, modifier = Modifier.size(30.dp)) {
+                            IconButton(
+                                enabled = idx > 0,
+                                onClick = {
+                                    if (idx > 0) {
+                                        val moved = items.removeAt(idx)
+                                        items.add(idx - 1, moved)
+                                    }
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "上移", tint = if (idx > 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f), modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                enabled = idx < items.lastIndex,
+                                onClick = {
+                                    if (idx < items.lastIndex) {
+                                        val moved = items.removeAt(idx)
+                                        items.add(idx + 1, moved)
+                                    }
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "下移", tint = if (idx < items.lastIndex) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f), modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { items.removeAt(idx) }, modifier = Modifier.size(28.dp)) {
                                 Icon(Icons.Rounded.DeleteOutline, contentDescription = "移除", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                             }
                         }

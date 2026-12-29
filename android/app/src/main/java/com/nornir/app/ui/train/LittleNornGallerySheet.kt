@@ -9,7 +9,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.nornir.app.ui.theme.NornirModalSheet
+import com.nornir.app.ui.theme.rememberSheetBodyScrollBlocker
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -61,7 +65,7 @@ fun LittleNornGallerySheet(
     weeklyEntries: List<WeeklyPlanEntryEntity>,
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
     val today = remember { LocalDate.now() }
     val trainedDayKeys = remember(allLogs) { allLogs.map { it.dayKey }.toSet() }
     val totalDays = trainedDayKeys.size
@@ -79,20 +83,20 @@ fun LittleNornGallerySheet(
         )
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+    NornirModalSheet(
+        onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .fillMaxHeight(0.90f)
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Spacer(Modifier.size(48.dp))
                 Text(
                     "小诺伦成长档案",
@@ -103,6 +107,17 @@ fun LittleNornGallerySheet(
                 )
                 TextButton(onClick = onDismiss) { Text("完成", fontWeight = FontWeight.SemiBold) }
             }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .nestedScroll(scrollBlocker)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 6.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
 
             // Hero Card
             NornirCard(contentPadding = PaddingValues(16.dp)) {
@@ -279,6 +294,7 @@ fun LittleNornGallerySheet(
                         )
                     }
                 }
+            }
             }
         }
     }

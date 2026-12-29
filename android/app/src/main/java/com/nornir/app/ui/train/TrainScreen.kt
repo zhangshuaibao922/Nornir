@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MonitorWeight
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.automirrored.rounded.ViewList
@@ -106,6 +108,8 @@ import com.nornir.app.domain.WorkoutPlanResolver
 import com.nornir.app.ui.theme.NornirCard
 import com.nornir.app.ui.theme.NornirColors
 import com.nornir.app.ui.theme.NornirFloatingPill
+import com.nornir.app.ui.theme.NornirSegmentedPill
+import com.nornir.app.ui.theme.NornirTopBarCircleButton
 import com.nornir.app.ui.theme.tabular
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -199,6 +203,7 @@ fun TrainScreen(
     var sessionPendingDelete by remember { mutableStateOf<WorkoutSessionEntity?>(null) }
     var showDeletePlannedConfirm by remember { mutableStateOf(false) }
     var showDeleteLegacyConfirm by remember { mutableStateOf(false) }
+    var calendarSyncMessage by remember { mutableStateOf<String?>(null) }
 
     // Body subtab modal state
     var showLogWeightSheet by remember { mutableStateOf(false) }
@@ -302,57 +307,52 @@ fun TrainScreen(
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.width(156.dp)) {
-                        TrainSubTab.entries.forEachIndexed { idx, tab ->
-                            SegmentedButton(
-                                selected = activeSubTab == tab,
-                                onClick = {
-                                    activeSubTab = tab
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(idx, TrainSubTab.entries.size),
-                                icon = {}
-                            ) {
-                                Text(tab.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
+                    NornirSegmentedPill(
+                        options = TrainSubTab.entries,
+                        selected = activeSubTab,
+                        labelFor = { it.title },
+                        onSelect = { tab ->
+                            activeSubTab = tab
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        },
+                        modifier = Modifier.width(152.dp)
+                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 ),
                 navigationIcon = {
-                    if (activeSubTab == TrainSubTab.WORKOUT) {
-                        IconButton(onClick = { showMonthlyHistory = true }) {
-                            Icon(
-                                Icons.Rounded.CalendarMonth,
+                    Box(modifier = Modifier.padding(start = 12.dp)) {
+                        if (activeSubTab == TrainSubTab.WORKOUT) {
+                            NornirTopBarCircleButton(
+                                icon = Icons.Rounded.CalendarMonth,
                                 contentDescription = "月历记录",
-                                tint = MaterialTheme.colorScheme.onBackground
+                                onClick = { showMonthlyHistory = true }
                             )
-                        }
-                    } else {
-                        IconButton(onClick = { showBodyProfileSheet = true }) {
-                            Icon(
-                                Icons.Rounded.Tune,
+                        } else {
+                            NornirTopBarCircleButton(
+                                icon = Icons.Rounded.Tune,
                                 contentDescription = "身体目标",
-                                tint = MaterialTheme.colorScheme.onBackground
+                                onClick = { showBodyProfileSheet = true }
                             )
                         }
                     }
                 },
                 actions = {
-                    IconButton(onClick = onOpenAssistant) {
-                        Icon(
-                            Icons.Rounded.AutoAwesome,
+                    Row(
+                        modifier = Modifier.padding(end = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        NornirTopBarCircleButton(
+                            icon = Icons.Rounded.AutoAwesome,
                             contentDescription = "打开 AI 助手",
-                            tint = MaterialTheme.colorScheme.onBackground
+                            onClick = onOpenAssistant
                         )
-                    }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(
-                            Icons.Rounded.Settings,
+                        NornirTopBarCircleButton(
+                            icon = Icons.Rounded.Settings,
                             contentDescription = "设置",
-                            tint = MaterialTheme.colorScheme.onBackground
+                            onClick = onOpenSettings
                         )
                     }
                 }
@@ -370,7 +370,7 @@ fun TrainScreen(
                     start = 16.dp,
                     end = 16.dp,
                     top = 8.dp,
-                    bottom = 36.dp
+                    bottom = 108.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -450,8 +450,10 @@ fun TrainScreen(
                                 CompletedReceiptCard(
                                     selectedDate = selectedDate,
                                     today = today,
+                                    totalTrainingDays = totalTrainingDays,
                                     sessions = selectedDayCompleted,
                                     dayLogs = selectedDayLogs,
+                                    onOpenMascot = { showMascotGallery = true },
                                     onOpenExerciseHistory = { key, name ->
                                         historyTarget = Triple(key, name, NornirColors.TrainAccent)
                                     },
@@ -462,15 +464,52 @@ fun TrainScreen(
                                         saveTemplateName = sess.title.ifBlank { "我的训练模板" }
                                         saveTemplateSource = sess
                                     },
+                                    onSyncToCalendar = {
+                                        scope.launch {
+                                            if (!app.calendarSyncManager.hasCalendarPermission()) {
+                                                calendarSyncMessage = "请先在「设置 → 系统联动 → 训练同步到系统日历」中授予日历权限。"
+                                            } else {
+                                                val ok = app.calendarSyncManager.syncWorkoutDay(
+                                                    date = selectedDate,
+                                                    logs = selectedDayLogs
+                                                )
+                                                calendarSyncMessage = if (ok) {
+                                                    "已同步 ${DayKeyFormatter.monthDayLabel(selectedDate)} 的训练记录到系统日历。"
+                                                } else {
+                                                    "同步失败，请检查系统日历权限或本地日历账户。"
+                                                }
+                                            }
+                                        }
+                                    },
                                     onAddExtraSession = { openNewTaskBuilder(isAdditional = true) },
                                     onDeleteSession = { sess -> sessionPendingDelete = sess }
                                 )
                             }
                             TrainingDayState.LEGACY_RECORDED -> {
                                 LegacyRecordedTaskCard(
+                                    isToday = selectedDate == today,
+                                    totalTrainingDays = totalTrainingDays,
                                     logs = selectedDayLegacyLogs,
+                                    onOpenMascot = { showMascotGallery = true },
                                     onOpenExerciseHistory = { key, name ->
                                         historyTarget = Triple(key, name, NornirColors.TrainAccent)
+                                    },
+                                    onSyncToCalendar = {
+                                        scope.launch {
+                                            if (!app.calendarSyncManager.hasCalendarPermission()) {
+                                                calendarSyncMessage = "请先在「设置 → 系统联动 → 训练同步到系统日历」中授予日历权限。"
+                                            } else {
+                                                val ok = app.calendarSyncManager.syncWorkoutDay(
+                                                    date = selectedDate,
+                                                    logs = selectedDayLegacyLogs
+                                                )
+                                                calendarSyncMessage = if (ok) {
+                                                    "已同步 ${DayKeyFormatter.monthDayLabel(selectedDate)} 的训练记录到系统日历。"
+                                                } else {
+                                                    "同步失败，请检查系统日历权限或本地日历账户。"
+                                                }
+                                            }
+                                        }
                                     },
                                     onAddExtraSession = { openNewTaskBuilder(isAdditional = true) },
                                     onDeleteDayLogs = { showDeleteLegacyConfirm = true }
@@ -1002,6 +1041,14 @@ fun TrainScreen(
             onDismiss = { showMascotGallery = false }
         )
     }
+    calendarSyncMessage?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { calendarSyncMessage = null },
+            title = { Text("系统日历同步") },
+            text = { Text(msg) },
+            confirmButton = { TextButton(onClick = { calendarSyncMessage = null }) { Text("好的") } }
+        )
+    }
     detailBodyRecord?.let { rec ->
         BodyMetricDetailSheet(
             record = rec,
@@ -1065,7 +1112,7 @@ private fun WeeklyPlanCard(
                             }
                         }
                     }
-                    Text(DayKeyFormatter.weekRangeLabel(selectedDate), style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(DayKeyFormatter.weekRangeFullLabel(selectedDate), style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
                 Row(
@@ -1077,7 +1124,7 @@ private fun WeeklyPlanCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(Icons.Rounded.Edit, contentDescription = null, tint = NornirColors.TrainAccent, modifier = Modifier.size(15.dp))
-                    Text("编辑周计划", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = NornirColors.TrainAccent)
+                    Text("编辑", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = NornirColors.TrainAccent)
                 }
             }
 
@@ -1124,69 +1171,74 @@ private fun WeeklyPlanCard(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .height(if (weekHasAnyPlanOrLog) 100.dp else 68.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(
-                                when {
-                                    isSelected -> NornirColors.TrainFilledAccent
-                                    isToday -> NornirColors.TrainAccent.copy(alpha = 0.10f)
-                                    else -> Color.Transparent
-                                }
-                            )
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable { onSelectDate(date) }
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.SpaceBetween
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Text(
                             DayKeyFormatter.weekdayShortLabel(idx + 1),
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isSelected) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Text(
-                            date.dayOfMonth.toString(),
-                            style = MaterialTheme.typography.titleMedium.tabular(),
-                            fontWeight = FontWeight.SemiBold,
-                            color = when {
-                                isSelected -> Color.White
-                                isToday -> NornirColors.TrainAccent
-                                else -> MaterialTheme.colorScheme.onSurface
-                            }
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .then(
+                                    when {
+                                        isSelected -> Modifier.background(NornirColors.TrainFilledAccent)
+                                        isToday -> Modifier.border(1.5.dp, NornirColors.TrainAccent, CircleShape)
+                                        else -> Modifier
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                date.dayOfMonth.toString(),
+                                style = MaterialTheme.typography.titleMedium.tabular(),
+                                fontWeight = FontWeight.SemiBold,
+                                color = when {
+                                    isSelected -> Color.White
+                                    isToday -> NornirColors.TrainAccent
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                }
+                            )
+                        }
                         if (weekHasAnyPlanOrLog) {
                             Text(
                                 badge,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Medium,
                                 color = when {
-                                    isSelected -> Color.White
                                     badge == "—" || badge == "休息" -> MaterialTheme.colorScheme.onSurfaceVariant
                                     else -> MaterialTheme.colorScheme.onSurface
                                 },
                                 maxLines = 1
                             )
-                            Box(modifier = Modifier.height(14.dp), contentAlignment = Alignment.Center) {
+                            Box(modifier = Modifier.height(12.dp), contentAlignment = Alignment.Center) {
                                 when {
                                     isCompleted || hasLegacy -> Icon(
                                         Icons.Rounded.Check,
                                         contentDescription = "已完成",
-                                        tint = if (isSelected) Color.White else NornirColors.TrainAccent,
-                                        modifier = Modifier.size(13.dp)
+                                        tint = NornirColors.TrainAccent,
+                                        modifier = Modifier.size(12.dp)
                                     )
                                     isInProgress -> Box(
                                         modifier = Modifier
-                                            .size(10.dp)
-                                            .border(2.dp, if (isSelected) Color.White else NornirColors.TrainAccent, CircleShape)
+                                            .size(9.dp)
+                                            .border(2.dp, NornirColors.TrainAccent, CircleShape)
                                     )
                                     hasPlanned && isPast -> Box(
                                         modifier = Modifier
-                                            .size(7.dp)
-                                            .border(1.2.dp, if (isSelected) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f), CircleShape)
+                                            .size(6.dp)
+                                            .border(1.2.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f), CircleShape)
                                     )
                                     hasPlanned -> Box(
                                         modifier = Modifier
                                             .size(5.dp)
-                                            .background(if (isSelected) Color.White.copy(alpha = 0.85f) else NornirColors.TrainAccent.copy(alpha = 0.65f), CircleShape)
+                                            .background(NornirColors.TrainAccent.copy(alpha = 0.65f), CircleShape)
                                     )
                                 }
                             }
@@ -1293,11 +1345,14 @@ private fun InProgressTaskCard(
 private fun CompletedReceiptCard(
     selectedDate: LocalDate,
     today: LocalDate,
+    totalTrainingDays: Int,
     sessions: List<WorkoutSessionEntity>,
     dayLogs: List<WorkoutSetLogEntity>,
+    onOpenMascot: () -> Unit,
     onOpenExerciseHistory: (String, String) -> Unit,
     onReviewSession: (WorkoutSessionEntity) -> Unit,
     onSaveAsTemplate: (WorkoutSessionEntity) -> Unit,
+    onSyncToCalendar: () -> Unit,
     onAddExtraSession: () -> Unit,
     onDeleteSession: (WorkoutSessionEntity) -> Unit
 ) {
@@ -1343,6 +1398,7 @@ private fun CompletedReceiptCard(
                         if (primary != null && primary.decodedItems().isNotEmpty()) {
                             DropdownMenuItem(text = { Text("存为训练模板") }, onClick = { menuExpanded = false; onSaveAsTemplate(primary) })
                         }
+                        DropdownMenuItem(text = { Text("同步到系统日历") }, onClick = { menuExpanded = false; onSyncToCalendar() })
                         HorizontalDivider()
                         DropdownMenuItem(text = { Text("新建一场训练") }, onClick = { menuExpanded = false; onAddExtraSession() })
                         HorizontalDivider()
@@ -1357,30 +1413,46 @@ private fun CompletedReceiptCard(
                 }
             }
 
-            if (sessions.size > 1) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("今天共完成 ${sessions.size} 场训练", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (sessions.size > 1) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("今天共完成 ${sessions.size} 场训练", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        Text(
+                            sessions.joinToString(" · ") { sessionTimeLabel(it) },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
                     Text(
-                        sessions.joinToString(" · ") { sessionTimeLabel(it) },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        primary?.title?.ifBlank { "训练完成" } ?: "训练完成",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
                     )
                 }
-            } else {
-                Text(
-                    primary?.title?.ifBlank { "训练完成" } ?: "训练完成",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                if (selectedDate == today) {
+                    val pose = if (totalTrainingDays >= 14) NonoMascotPose.CROWN else NonoMascotPose.FIRE
+                    Image(
+                        painter = painterResource(pose.drawableRes),
+                        contentDescription = "查看小诺伦成长档案",
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onOpenMascot)
+                    )
+                }
             }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ReceiptKpi(DayKeyFormatter.formatDurationMMSS(totalDuration), "训练时长", Modifier.weight(1f))
@@ -1421,7 +1493,15 @@ private fun CompletedReceiptCard(
                         ) {
                             Text(line.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (line.isPR) {
-                                Text("PR", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = NornirColors.TrainAccent)
+                                Surface(color = NornirColors.TrainAccent.copy(alpha = 0.14f), shape = CircleShape) {
+                                    Text(
+                                        "PR",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = NornirColors.TrainAccent,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                             Spacer(Modifier.weight(1f))
                             Text(line.summary, style = MaterialTheme.typography.bodyMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1455,7 +1535,10 @@ private fun PlannedTaskCard(
     NornirCard(contentPadding = PaddingValues(18.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(dateKicker, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Box(Modifier.size(7.dp).background(NornirColors.TrainAccent, CircleShape))
+                    Text(dateKicker, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Spacer(Modifier.weight(1f))
                 Row(
                     modifier = Modifier.clip(CircleShape).clickable(onClick = onAdjust).padding(horizontal = 4.dp, vertical = 2.dp),
@@ -1480,6 +1563,7 @@ private fun PlannedTaskCard(
             }
 
             if (items.isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Column {
                     items.take(5).forEachIndexed { idx, item ->
                         if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1488,7 +1572,6 @@ private fun PlannedTaskCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text(String.format(Locale.US, "%02d", idx + 1), style = MaterialTheme.typography.labelMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(22.dp))
                             Text(item.equipmentName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             Text(item.compactTargetLabel, style = MaterialTheme.typography.bodyMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -1505,9 +1588,9 @@ private fun PlannedTaskCard(
                 colors = ButtonDefaults.buttonColors(containerColor = NornirColors.TrainFilledAccent, contentColor = Color.White),
                 modifier = Modifier.fillMaxWidth().height(50.dp)
             ) {
-                Text(if (isToday) "开始今日训练" else "开始这场训练", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(6.dp))
-                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text(if (isToday) "开始今日训练" else "开始这场训练", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -1529,7 +1612,10 @@ private fun RestDayTaskCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(dateKicker, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.Bedtime, contentDescription = null, tint = NornirColors.TrainAccent, modifier = Modifier.size(15.dp))
+                        Text(dateKicker, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     Text(if (isToday) "今天休息" else "休息日", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                     Text(nextWorkoutHint ?: "给肌肉充分恢复的时间，随时也可以临时加练。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -1544,10 +1630,14 @@ private fun RestDayTaskCard(
                     )
                 }
             }
-            OutlinedButton(
+            Button(
                 onClick = onCreateTask,
                 shape = CircleShape,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = NornirColors.TrainAccent.copy(alpha = 0.14f),
+                    contentColor = NornirColors.TrainAccent
+                ),
+                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                 modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1610,8 +1700,12 @@ private fun UnplannedTaskCard(
 
 @Composable
 private fun LegacyRecordedTaskCard(
+    isToday: Boolean,
+    totalTrainingDays: Int,
     logs: List<WorkoutSetLogEntity>,
+    onOpenMascot: () -> Unit,
     onOpenExerciseHistory: (String, String) -> Unit,
+    onSyncToCalendar: () -> Unit,
     onAddExtraSession: () -> Unit,
     onDeleteDayLogs: () -> Unit
 ) {
@@ -1639,11 +1733,24 @@ private fun LegacyRecordedTaskCard(
                     }
                 }
                 Spacer(Modifier.weight(1f))
+                if (isToday) {
+                    val pose = if (totalTrainingDays >= 14) NonoMascotPose.CROWN else NonoMascotPose.FIRE
+                    Image(
+                        painter = painterResource(pose.drawableRes),
+                        contentDescription = "查看小诺伦成长档案",
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onOpenMascot)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
                 Box {
                     IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        DropdownMenuItem(text = { Text("同步到系统日历") }, onClick = { menuExpanded = false; onSyncToCalendar() })
                         DropdownMenuItem(text = { Text("追加一场新训练") }, onClick = { menuExpanded = false; onAddExtraSession() })
                         HorizontalDivider()
                         DropdownMenuItem(text = { Text("删除当日记录", color = NornirColors.Coral) }, onClick = { menuExpanded = false; onDeleteDayLogs() })
@@ -1653,9 +1760,7 @@ private fun LegacyRecordedTaskCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ReceiptKpi(lines.size.toString(), "记录动作", Modifier.weight(1f))
@@ -1704,9 +1809,9 @@ private fun ReceiptKpi(value: String, label: String, modifier: Modifier = Modifi
 private fun dateKicker(selected: LocalDate, today: LocalDate): String {
     val md = DayKeyFormatter.monthDayLabel(selected)
     return when (selected) {
-        today -> "今天  /  $md"
-        today.minusDays(1) -> "昨天  /  $md"
-        else -> "${DayKeyFormatter.weekdayFullLabel(selected.dayOfWeek.value)}  /  $md"
+        today -> "今天 · $md"
+        today.minusDays(1) -> "昨天 · $md"
+        else -> "${DayKeyFormatter.weekdayFullLabel(selected.dayOfWeek.value)} · $md"
     }
 }
 

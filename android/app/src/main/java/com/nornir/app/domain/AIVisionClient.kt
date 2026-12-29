@@ -79,7 +79,8 @@ data class BodyFatAnalysisResult(
 data class AIChatToolCall(
     val id: String,
     val name: String,
-    val argumentsJson: String
+    val argumentsJson: String,
+    val rawToolCallJson: JsonObject? = null
 )
 
 data class AIChatCompletionResult(
@@ -87,7 +88,8 @@ data class AIChatCompletionResult(
     val toolCalls: List<AIChatToolCall>,
     val finishReason: String? = null,
     val reasoningContent: String = "",
-    val refusal: String = ""
+    val refusal: String = "",
+    val extraContentJson: JsonElement? = null
 )
 
 data class AICapabilityTestResult(
@@ -416,13 +418,14 @@ object AIVisionClient {
     ): MealAnalysisResult {
         val visionConfig = config.forVision()
         if (!visionConfig.isConfigured) throw AIVisionException.MissingConfiguration()
-        NornirLogStore.info(NornirLogCategory.AI, "开始拍餐识图 host=${visionConfig.displayHost} model=${visionConfig.modelName} imageKB=${imageBytes.size / 1024}")
+        NornirLogStore.info(NornirLogCategory.AI, "开始体脂识图 host=${visionConfig.displayHost} model=${visionConfig.modelName} imageKB=${imageBytes.size / 1024}")
 
         val base64 = Base64.encodeToString(imageBytes, Base64.NO_WRAP)
         val dataUrl = "data:image/jpeg;base64,$base64"
 
         var userPrompt = """
             请识别照片中的全部食物与饮品，按常见中餐/西餐份量合理估算每一项的克重、热量（千卡 kcal）及三大营养素（蛋白质、碳水、脂肪，单位克）。
+            若照片中拍到了包装食品/饮品的品牌规格或「营养成分表」（能量单位多为千焦 kJ），请优先按包装实际标注与净含量精准换算（1 kcal ≈ 4.184 kJ），不要脱离标签随意估算。
             直接输出一个紧凑的纯 JSON 对象，不要包含 markdown 代码块或额外解释，字段格式：
             {
               "title": "简短餐食总称（如：红烧牛肉面）",
@@ -500,6 +503,19 @@ object AIVisionClient {
         }
     }
 
+    suspend fun analyzeNutritionLabelPhoto(
+        imageBytes: ByteArray,
+        barcode: String = "",
+        config: AIConfigurationSnapshot
+    ): MealAnalysisResult {
+        val hint = buildString {
+            append("这是一张包装食品/饮品的营养成分表或包装照片。")
+            if (barcode.isNotBlank()) append("商品条码：$barcode。")
+            append("请严格读取包装印刷的「营养成分表」与「净含量」：能量为千焦(kJ)时必须按 1 kcal = 4.184 kJ 换算为千卡；若看到净含量请换算为整瓶/整袋总量并在 confidenceNote 写明换算公式；未检出或标注 0 的项目必须输出 0，严禁凭空编造数值。")
+        }
+        return analyzeMealPhoto(imageBytes = imageBytes, extraHint = hint, config = config)
+    }
+
     suspend fun analyzeBodyFatPhoto(
         imageBytes: ByteArray,
         sex: BodySex,
@@ -510,7 +526,7 @@ object AIVisionClient {
     ): BodyFatAnalysisResult {
         val visionConfig = config.forVision()
         if (!visionConfig.isConfigured) throw AIVisionException.MissingConfiguration()
-        NornirLogStore.info(NornirLogCategory.AI, "开始拍餐识图 host=${visionConfig.displayHost} model=${visionConfig.modelName} imageKB=${imageBytes.size / 1024}")
+        NornirLogStore.info(NornirLogCategory.AI, "开始体脂识图 host=${visionConfig.displayHost} model=${visionConfig.modelName} imageKB=${imageBytes.size / 1024}")
 
         val base64 = Base64.encodeToString(imageBytes, Base64.NO_WRAP)
         val dataUrl = "data:image/jpeg;base64,$base64"
@@ -850,7 +866,25 @@ object AIVisionClient {
                         is JsonObject -> argsElem.toString()
                         else -> "{}"
                     }
-                    parsedCalls.add(AIChatToolCall(id = callId, name = fnName, argumentsJson = argsStr))
+                    // Preserve full raw tool_call object (including Gemini extra_content / thought_signature)
+                    val preservedRaw = buildJsonObject {
+                        obj.forEach { (k, v) -> put(k, v) }
+                        put("id", callId)
+                        put("type", obj["type"]?.jsonPrimitive?.contentOrNull ?: "function")
+                        put("function", buildJsonObject {
+                            fnObj.forEach { (k, v) -> put(k, v) }
+                            put("name", fnName)
+                            put("arguments", argsStr)
+                        })
+                    }
+                    parsedCalls.add(
+                        AIChatToolCall(
+                            id = callId,
+                            name = fnName,
+                            argumentsJson = argsStr,
+                            rawToolCallJson = preservedRaw
+                        )
+                    )
                 }
             }
 
@@ -859,7 +893,8 @@ object AIVisionClient {
                 toolCalls = parsedCalls,
                 finishReason = finishReason,
                 reasoningContent = reasoningContent,
-                refusal = refusal
+                refusal = refusal,
+                extraContentJson = message["extra_content"]
             )
         }
     }

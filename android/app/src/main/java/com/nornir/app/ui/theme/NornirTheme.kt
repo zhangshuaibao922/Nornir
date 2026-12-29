@@ -15,12 +15,31 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsBike
 import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
@@ -75,15 +94,29 @@ import com.nornir.app.data.local.ExpenseCategory
 import com.nornir.app.data.local.MealType
 
 object NornirColors {
-    // WCAG AA accessible interactive accents for Light Mode while staying rich in Dark Mode
-    val TrainAccent = Color(0xFF147357)
-    val TrainFilledAccent = Color(0xFF147357)
-    val MealsAccent = Color(0xFFAB4C05)
-    val SpendAccent = Color(0xFF3854C2)
+    // Snapshot-backed dark mode flag updated inside NornirTheme so all colors adapt live like iOS dynamic colors
+    internal var isDark: Boolean by mutableStateOf(false)
 
-    val ProteinColor = Color(0xFF0E827F)
-    val CarbsColor = Color(0xFF2563EB)
-    val FatColor = Color(0xFFC25E0A)
+    // Module signature accents (1:1 parity with iOS NornirTheme.swift: WCAG AA in Light, luminous in Dark)
+    val TrainAccent: Color
+        get() = if (isDark) Color(0xFF2EBD91) else Color(0xFF147357)
+    val TrainFilledAccent: Color
+        get() = if (isDark) Color(0xFF1A845F) else Color(0xFF147357)
+    val MealsAccent: Color
+        get() = if (isDark) Color(0xFFF2993D) else Color(0xFFAB4C05)
+    val MealsFilledAccent: Color
+        get() = if (isDark) Color(0xFFB8520A) else Color(0xFFAB4C05)
+    val SpendAccent: Color
+        get() = if (isDark) Color(0xFF6B8AF5) else Color(0xFF3854C2)
+    val SpendFilledAccent: Color
+        get() = if (isDark) Color(0xFF526BD9) else Color(0xFF3854C2)
+
+    val ProteinColor: Color
+        get() = if (isDark) Color(0xFF30D5C8) else Color(0xFF0E827F)
+    val CarbsColor: Color
+        get() = if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+    val FatColor: Color
+        get() = if (isDark) Color(0xFFFB923C) else Color(0xFFC25E0A)
 
     val Coral = Color(0xFFE65C57)
     val Teal = Color(0xFF24A6A3)
@@ -195,15 +228,17 @@ fun NornirTheme(
     accentColor: Color = NornirColors.TrainAccent,
     content: @Composable () -> Unit
 ) {
+    NornirColors.isDark = darkTheme
+    val resolvedAccent = accentColor
     val base = if (darkTheme) DarkColors else LightColors
     MaterialTheme(
         colorScheme = base.copy(
-            primary = accentColor,
-            secondary = accentColor,
-            secondaryContainer = accentColor.copy(alpha = if (darkTheme) 0.24f else 0.14f),
-            onSecondaryContainer = if (darkTheme) Color.White else accentColor,
-            primaryContainer = accentColor.copy(alpha = if (darkTheme) 0.24f else 0.14f),
-            onPrimaryContainer = if (darkTheme) Color.White else accentColor
+            primary = resolvedAccent,
+            secondary = resolvedAccent,
+            secondaryContainer = resolvedAccent.copy(alpha = if (darkTheme) 0.24f else 0.14f),
+            onSecondaryContainer = if (darkTheme) Color.White else resolvedAccent,
+            primaryContainer = resolvedAccent.copy(alpha = if (darkTheme) 0.24f else 0.14f),
+            onPrimaryContainer = if (darkTheme) Color.White else resolvedAccent
         ),
         content = content
     )
@@ -391,17 +426,262 @@ fun NornirSettingsIconBadge(
 ) {
     Box(
         modifier = modifier
-            .size(36.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(color),
+            .size(32.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(color.copy(alpha = 0.88f), color)
+                )
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = Color.White,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(18.dp)
         )
+    }
+}
+
+/**
+ * Blocks vertical leftover scroll/fling inside a ModalBottomSheet body from bubbling up
+ * to Material 3's sheet swipe-to-dismiss gesture. Dragging the top handle/header still dismisses smoothly.
+ */
+@Composable
+fun rememberSheetBodyScrollBlocker(): NestedScrollConnection = remember {
+    object : NestedScrollConnection {
+        override fun onPostScroll(
+            consumed: Offset,
+            available: Offset,
+            source: NestedScrollSource
+        ): Offset = Offset(0f, available.y)
+
+        override suspend fun onPostFling(
+            consumed: Velocity,
+            available: Velocity
+        ): Velocity = Velocity(0f, available.y)
+    }
+}
+
+/**
+ * Unified Nornir ModalBottomSheet with zero vertical scroll conflict, safe IME & navigation bar insets,
+ * and consistent rounded-top card chrome matching iOS sheets.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NornirModalSheet(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    sheetGesturesEnabled: Boolean = true,
+    sheetState: SheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target ->
+            if (!sheetGesturesEnabled && target == SheetValue.Hidden) false else true
+        }
+    ),
+    containerColor: Color = MaterialTheme.colorScheme.background,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = containerColor,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding(),
+            content = content
+        )
+    }
+}
+
+/**
+ * Top bar circular chrome button echoing iOS 26 Liquid Glass circular toolbar controls.
+ */
+@Composable
+fun NornirTopBarCircleButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = MaterialTheme.colorScheme.onSurface
+) {
+    val isDark = isSystemInDarkTheme()
+    val fill = if (isDark) Color(0xFF1E1E22) else Color.White
+    val border = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
+
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .size(40.dp)
+            .shadow(
+                elevation = if (isDark) 0.dp else 4.dp,
+                shape = CircleShape,
+                ambientColor = Color.Black.copy(alpha = 0.08f),
+                spotColor = Color.Black.copy(alpha = 0.08f)
+            ),
+        shape = CircleShape,
+        color = fill,
+        border = BorderStroke(0.8.dp, border)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+/**
+ * iOS-style filled capsule segmented control (no heavy Material outline borders).
+ */
+@Composable
+fun <T> NornirSegmentedPill(
+    options: List<T>,
+    selected: T,
+    labelFor: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = isSystemInDarkTheme()
+    val trackColor = if (isDark) Color(0xFF1E1E22) else Color(0xFFE4E4EA)
+    val thumbColor = if (isDark) Color(0xFF3A3A40) else Color.White
+
+    Surface(
+        modifier = modifier.height(38.dp),
+        shape = CircleShape,
+        color = trackColor
+    ) {
+        Row(
+            modifier = Modifier.padding(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            options.forEach { option ->
+                val active = option == selected
+                Surface(
+                    onClick = { onSelect(option) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    shape = CircleShape,
+                    color = if (active) thumbColor else Color.Transparent,
+                    shadowElevation = if (active && !isDark) 1.5.dp else 0.dp
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = labelFor(option),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Floating capsule bottom navigation bar matching iOS 26 Liquid Glass floating TabView dock.
+ */
+@Composable
+fun <T> NornirFloatingBottomBar(
+    tabs: List<T>,
+    currentTab: T,
+    titleFor: (T) -> String,
+    iconFor: (T) -> ImageVector,
+    accentFor: (T) -> Color,
+    onSelectTab: (T) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = isSystemInDarkTheme()
+    val dockFill = if (isDark) Color(0xF01C1C20) else Color(0xF5FFFFFF)
+    val dockBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.06f)
+    val activePillBg = if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFEBEBF0)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier
+                .widthIn(max = 320.dp)
+                .fillMaxWidth()
+                .shadow(
+                    elevation = if (isDark) 10.dp else 14.dp,
+                    shape = CircleShape,
+                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.14f),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.14f)
+                ),
+            shape = CircleShape,
+            color = dockFill,
+            border = BorderStroke(0.8.dp, dockBorder)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                tabs.forEach { tab ->
+                    val selected = tab == currentTab
+                    val accent = accentFor(tab)
+                    val contentColor = if (selected) accent else MaterialTheme.colorScheme.onSurface
+                    val interaction = remember { MutableInteractionSource() }
+                    val pressed by interaction.collectIsPressedAsState()
+                    val scale by animateFloatAsState(
+                        targetValue = if (pressed) 0.94f else 1f,
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 520f),
+                        label = "tabScale"
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .scale(scale)
+                            .clip(CircleShape)
+                            .background(if (selected) activePillBg else Color.Transparent)
+                            .clickable(
+                                interactionSource = interaction,
+                                indication = null,
+                                onClick = { onSelectTab(tab) }
+                            )
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = iconFor(tab),
+                                contentDescription = titleFor(tab),
+                                tint = contentColor,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = titleFor(tab),
+                                fontSize = 11.sp,
+                                lineHeight = 13.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = contentColor
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

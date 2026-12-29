@@ -1,11 +1,14 @@
 package com.nornir.app.ui.spend
 
 import android.Manifest
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,12 +28,23 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.nornir.app.system.LocalOcrService
+import com.nornir.app.ui.theme.NornirModalSheet
+import com.nornir.app.ui.theme.rememberSheetBodyScrollBlocker
+import com.nornir.app.ui.theme.tabular
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -93,7 +107,7 @@ fun AutomationGuideSheet(onDismiss: () -> Unit) {
     val app = remember(context) { NornirApplication.from(context) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
 
     val config by app.configStore.configFlow.collectAsState()
     var listenerGranted by remember { mutableStateOf(PaymentNotificationListener.isNotificationAccessEnabled(context)) }
@@ -104,6 +118,29 @@ fun AutomationGuideSheet(onDismiss: () -> Unit) {
         mutableStateOf("【招商银行】您尾号8821的信用卡在瑞幸咖啡消费人民币19.90元。")
     }
     var testFeedback by remember { mutableStateOf<String?>(null) }
+
+    val ocrSandboxPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            testFeedback = "正在离线 OCR 识别截屏…"
+            val text = runCatching { LocalOcrService.recognizeText(context, uri) }.getOrDefault("")
+            val parsed = if (text.isNotBlank()) {
+                ExpenseParser.parseIntelligently(
+                    rawText = text,
+                    aiConfig = config.aiSnapshot,
+                    allowRemoteAIFallback = config.hasAcceptedConsent(com.nornir.app.data.local.AIConsentPurpose.EXPENSE_TEXT)
+                )
+            } else null
+            testFeedback = if (parsed != null) {
+                val outcome = ExpenseParser.saveParsedExpense(parsed, app.database.expenseDao(), skipDuplicateCheck = true)
+                "截屏试跑成功并入账：${outcome.record.merchant} ¥${formatMoney(outcome.record.amount)} · ${outcome.record.category.title}"
+            } else {
+                "未从该截屏识别出有效支出金额，请换一张完整付款截图试试。"
+            }
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -122,10 +159,8 @@ fun AutomationGuideSheet(onDismiss: () -> Unit) {
         notifGranted = granted
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+    NornirModalSheet(
+        onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
@@ -153,6 +188,7 @@ fun AutomationGuideSheet(onDismiss: () -> Unit) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+                    .nestedScroll(scrollBlocker)
                     .verticalScroll(rememberScrollState())
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -358,9 +394,23 @@ fun AutomationGuideSheet(onDismiss: () -> Unit) {
                                 }
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = NornirColors.SpendAccent),
+                        colors = ButtonDefaults.buttonColors(containerColor = NornirColors.SpendFilledAccent),
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("测试解析并试记一笔") }
+
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            ocrSandboxPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("从相册选一张微信/支付宝付款截屏试跑")
+                    }
 
                     if (testFeedback != null) {
                         Spacer(Modifier.height(6.dp))
@@ -411,7 +461,7 @@ fun QuickAddExpenseSheet(
     val context = LocalContext.current
     val app = remember(context) { NornirApplication.from(context) }
     val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
 
     var smartInput by remember { mutableStateOf("") }
     var amountText by remember { mutableStateOf("") }
@@ -419,24 +469,26 @@ fun QuickAddExpenseSheet(
     var category by remember { mutableStateOf(ExpenseCategory.DINING) }
     var isIncome by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
+    var occurredAtMillis by remember(initialOccurredAtMillis) { mutableStateOf(initialOccurredAtMillis) }
     var parsedStatus by remember { mutableStateOf<String?>(null) }
 
     val parsedAmount = amountText.toDoubleOrNull() ?: 0.0
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+    NornirModalSheet(
+        onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .fillMaxHeight(0.90f)
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            // Sticky Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 TextButton(onClick = onDismiss) { Text("取消") }
                 Text(
                     "记一笔",
@@ -455,7 +507,7 @@ fun QuickAddExpenseSheet(
                             merchant = merchant.trim().ifEmpty { resolvedCat.title },
                             category = resolvedCat,
                             source = PaymentSource.MANUAL,
-                            occurredAt = initialOccurredAtMillis,
+                            occurredAt = occurredAtMillis,
                             note = note.trim(),
                             rawSnippet = smartInput.trim()
                         )
@@ -470,6 +522,17 @@ fun QuickAddExpenseSheet(
                     }
                 ) { Text("保存", fontWeight = FontWeight.SemiBold) }
             }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .nestedScroll(scrollBlocker)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 6.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
 
             NornirCard {
                 Text("一句话 / 粘贴短信快速识别", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -573,6 +636,12 @@ fun QuickAddExpenseSheet(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                DateTimePickerRow(
+                    label = "消费时间",
+                    epochMillis = occurredAtMillis,
+                    onUpdateMillis = { occurredAtMillis = it }
+                )
+                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
@@ -580,6 +649,7 @@ fun QuickAddExpenseSheet(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
             }
         }
     }
@@ -596,28 +666,30 @@ fun EditExpenseSheet(
     val context = LocalContext.current
     val app = remember(context) { NornirApplication.from(context) }
     val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
 
     var amountText by remember(expense.id) { mutableStateOf(formatMoney(expense.amount)) }
     var merchant by remember(expense.id) { mutableStateOf(expense.merchant) }
     var category by remember(expense.id) { mutableStateOf(expense.category) }
     var note by remember(expense.id) { mutableStateOf(expense.note) }
+    var occurredAtMillis by remember(expense.id) { mutableStateOf(expense.occurredAt) }
     var rememberMerchantRule by remember { mutableStateOf(true) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+    NornirModalSheet(
+        onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .fillMaxHeight(0.90f)
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            // Sticky Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 TextButton(onClick = onDismiss) { Text("取消") }
                 Text(
                     "编辑账单",
@@ -633,7 +705,8 @@ fun EditExpenseSheet(
                         merchant = merchant.trim().ifEmpty { expense.merchant },
                         categoryRaw = if (expense.isIncome) ExpenseCategory.INCOME.rawValue else category.rawValue,
                         note = note.trim(),
-                        dayKey = DayKeyFormatter.dayKey(expense.occurredAt)
+                        occurredAt = occurredAtMillis,
+                        dayKey = DayKeyFormatter.dayKey(occurredAtMillis)
                     )
                     scope.launch {
                         app.database.expenseDao().upsertExpense(updated)
@@ -648,6 +721,17 @@ fun EditExpenseSheet(
                     onDismiss()
                 }) { Text("完成", fontWeight = FontWeight.SemiBold) }
             }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .nestedScroll(scrollBlocker)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 6.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
 
             NornirCard {
                 OutlinedTextField(
@@ -700,6 +784,12 @@ fun EditExpenseSheet(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                DateTimePickerRow(
+                    label = "消费时间",
+                    epochMillis = occurredAtMillis,
+                    onUpdateMillis = { occurredAtMillis = it }
+                )
+                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
@@ -727,6 +817,90 @@ fun EditExpenseSheet(
                 Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = NornirColors.Coral)
                 Spacer(Modifier.width(6.dp))
                 Text("删除这笔账单", color = NornirColors.Coral)
+            }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DateTimePickerRow(
+    label: String,
+    epochMillis: Long,
+    onUpdateMillis: (Long) -> Unit
+) {
+    val context = LocalContext.current
+    val zone = remember { ZoneId.systemDefault() }
+    val dateTime = remember(epochMillis) {
+        Instant.ofEpochMilli(epochMillis).atZone(zone).toLocalDateTime()
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.weight(1f))
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = CircleShape,
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable {
+                    DatePickerDialog(
+                        context,
+                        { _, year, month, dayOfMonth ->
+                            val updated = LocalDateTime.of(year, month + 1, dayOfMonth, dateTime.hour, dateTime.minute)
+                            onUpdateMillis(updated.atZone(zone).toInstant().toEpochMilli())
+                        },
+                        dateTime.year,
+                        dateTime.monthValue - 1,
+                        dateTime.dayOfMonth
+                    ).show()
+                }
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(14.dp))
+                Text(
+                    DayKeyFormatter.dayKey(dateTime.toLocalDate()),
+                    style = MaterialTheme.typography.labelMedium.tabular(),
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = CircleShape,
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable {
+                    TimePickerDialog(
+                        context,
+                        { _, hour, minute ->
+                            val updated = dateTime.withHour(hour).withMinute(minute).withSecond(0)
+                            onUpdateMillis(updated.atZone(zone).toInstant().toEpochMilli())
+                        },
+                        dateTime.hour,
+                        dateTime.minute,
+                        true
+                    ).show()
+                }
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(Icons.Rounded.AccessTime, contentDescription = null, modifier = Modifier.size(14.dp))
+                Text(
+                    DayKeyFormatter.timeString(epochMillis),
+                    style = MaterialTheme.typography.labelMedium.tabular(),
+                    fontWeight = FontWeight.Medium
+                )
             }
         }
     }

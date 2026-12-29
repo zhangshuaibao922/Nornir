@@ -32,7 +32,11 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.nornir.app.ui.theme.NornirModalSheet
+import com.nornir.app.ui.theme.rememberSheetBodyScrollBlocker
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.AlertDialog
@@ -262,10 +266,10 @@ fun BodyFatEstimatorSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
+
+    NornirModalSheet(
+        onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
@@ -333,6 +337,7 @@ fun BodyFatEstimatorSheet(
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .nestedScroll(scrollBlocker)
                     .verticalScroll(rememberScrollState())
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -365,6 +370,29 @@ fun BodyFatEstimatorSheet(
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxWidth().height(210.dp)
                                         )
+                                        if (!isAnalyzing) {
+                                            IconButton(
+                                                onClick = {
+                                                    savedPhotoPath?.let { runCatching { File(it).delete() } }
+                                                    savedPhotoPath = null
+                                                    photoBytes = null
+                                                    aiResult = null
+                                                    aiError = null
+                                                },
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(8.dp)
+                                                    .size(30.dp)
+                                                    .background(Color.Black.copy(alpha = 0.52f), CircleShape)
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.Close,
+                                                    contentDescription = "清除照片",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
                                         if (isAnalyzing) {
                                             Box(
                                                 modifier = Modifier

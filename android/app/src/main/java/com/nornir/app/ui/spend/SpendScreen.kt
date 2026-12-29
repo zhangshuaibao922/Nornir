@@ -7,8 +7,20 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextAlign
+import com.nornir.app.ui.theme.NornirModalSheet
+import com.nornir.app.ui.theme.NornirTopBarCircleButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -291,27 +303,29 @@ fun SpendScreen(
                 title = { Text("账单", fontWeight = FontWeight.Bold) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 navigationIcon = {
-                    IconButton(onClick = { showMonthPicker = true }) {
-                        Icon(
-                            Icons.Rounded.CalendarMonth,
+                    Box(modifier = Modifier.padding(start = 12.dp)) {
+                        NornirTopBarCircleButton(
+                            icon = Icons.Rounded.CalendarMonth,
                             contentDescription = "切换月份",
-                            tint = MaterialTheme.colorScheme.onBackground
+                            onClick = { showMonthPicker = true }
                         )
                     }
                 },
                 actions = {
-                    IconButton(onClick = onOpenAssistant) {
-                        Icon(
-                            Icons.Rounded.AutoAwesome,
+                    Row(
+                        modifier = Modifier.padding(end = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        NornirTopBarCircleButton(
+                            icon = Icons.Rounded.AutoAwesome,
                             contentDescription = "打开 AI 助手",
-                            tint = MaterialTheme.colorScheme.onBackground
+                            onClick = onOpenAssistant
                         )
-                    }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(
-                            Icons.Rounded.Settings,
+                        NornirTopBarCircleButton(
+                            icon = Icons.Rounded.Settings,
                             contentDescription = "设置",
-                            tint = MaterialTheme.colorScheme.onBackground
+                            onClick = onOpenSettings
                         )
                     }
                 }
@@ -322,7 +336,7 @@ fun SpendScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 36.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 108.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Card A: Monthly Finance Dashboard (Copilot Money + Apple Card Style)
@@ -578,7 +592,11 @@ fun SpendScreen(
                             group.items.forEachIndexed { idx, item ->
                                 ExpenseRow(
                                     item = item,
-                                    onClick = { editingExpenseId = item.id }
+                                    onClick = { editingExpenseId = item.id },
+                                    onDelete = {
+                                        scope.launch { app.database.expenseDao().deleteExpense(item) }
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
                                 )
                                 if (idx < group.items.lastIndex) {
                                     HorizontalDivider(
@@ -595,38 +613,14 @@ fun SpendScreen(
     }
 
     if (showMonthPicker) {
-        AlertDialog(
-            onDismissRequest = { showMonthPicker = false },
-            title = { Text("切换账单月份") },
-            text = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    IconButton(onClick = {
-                        displayedMonth = displayedMonth.minusMonths(1)
-                        selectedCategoryFilter = null
-                    }) { Icon(Icons.Rounded.ChevronLeft, contentDescription = "上个月") }
-                    Text(
-                        DayKeyFormatter.monthTitle(displayedMonth),
-                        style = MaterialTheme.typography.titleMedium.tabular(),
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    IconButton(onClick = {
-                        displayedMonth = displayedMonth.plusMonths(1)
-                        selectedCategoryFilter = null
-                    }) { Icon(Icons.Rounded.ChevronRight, contentDescription = "下个月") }
-                }
+        SpendMonthPickerSheet(
+            displayedMonth = displayedMonth,
+            onSelectMonth = { ym ->
+                displayedMonth = ym
+                selectedCategoryFilter = null
+                showMonthPicker = false
             },
-            confirmButton = { TextButton(onClick = { showMonthPicker = false }) { Text("完成") } },
-            dismissButton = {
-                TextButton(onClick = {
-                    displayedMonth = YearMonth.now()
-                    selectedCategoryFilter = null
-                    showMonthPicker = false
-                }) { Text("回到本月") }
-            }
+            onDismiss = { showMonthPicker = false }
         )
     }
 
@@ -851,14 +845,45 @@ private fun MonthFinanceDashboardCard(
                 }
             }
 
-            // Compact Daily Spend Bar Chart (auto-hidden when 0 expenses)
+            // Interactive Daily Spend Bar Chart (tap or scrub to inspect day spend, matching iOS .chartXSelection)
             if (totalSpent > 0.0 && dailyTotals.isNotEmpty()) {
                 val maxDay = dailyTotals.maxOrNull()?.coerceAtLeast(1.0) ?: 1.0
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                var selectedChartDay by remember(displayedMonth, dailyTotals) { mutableStateOf<Int?>(null) }
+
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    selectedChartDay?.let { dayNum ->
+                        val amt = dailyTotals.getOrNull(dayNum - 1) ?: 0.0
+                        Text(
+                            "${displayedMonth.monthValue}月${dayNum}日 · 支出 ¥${formatMoney(amt)}",
+                            style = MaterialTheme.typography.labelMedium.tabular(),
+                            fontWeight = FontWeight.SemiBold,
+                            color = NornirColors.SpendAccent
+                        )
+                    }
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .height(54.dp)
+                            .pointerInput(displayedMonth, dailyTotals) {
+                                detectTapGestures { offset ->
+                                    val n = dailyTotals.size
+                                    if (n > 0 && size.width > 0) {
+                                        val idx = ((offset.x / size.width.toFloat()) * n).toInt().coerceIn(0, n - 1)
+                                        selectedChartDay = if (selectedChartDay == idx + 1) null else idx + 1
+                                    }
+                                }
+                            }
+                            .pointerInput(displayedMonth, dailyTotals) {
+                                detectHorizontalDragGestures(
+                                    onHorizontalDrag = { change, _ ->
+                                        val n = dailyTotals.size
+                                        if (n > 0 && size.width > 0) {
+                                            val idx = ((change.position.x / size.width.toFloat()) * n).toInt().coerceIn(0, n - 1)
+                                            selectedChartDay = idx + 1
+                                        }
+                                    }
+                                )
+                            }
                     ) {
                         val n = dailyTotals.size
                         val gap = 2.dp.toPx()
@@ -868,8 +893,10 @@ private fun MonthFinanceDashboardCard(
                             val barH = if (amount > 0.0) max(3.dp.toPx(), size.height * ratio) else 1.5.dp.toPx()
                             val x = i * (barW + gap)
                             val isTodayBar = isCurrentMonth && (i + 1) == todayDayOfMonth
+                            val isSelectedBar = selectedChartDay == (i + 1)
                             drawRoundRect(
                                 color = when {
+                                    isSelectedBar -> NornirColors.SpendAccent
                                     amount <= 0.0 -> NornirColors.SpendAccent.copy(alpha = 0.10f)
                                     isTodayBar -> NornirColors.SpendAccent
                                     else -> NornirColors.SpendAccent.copy(alpha = 0.40f)
@@ -892,7 +919,7 @@ private fun MonthFinanceDashboardCard(
             Button(
                 onClick = onQuickAdd,
                 shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = NornirColors.SpendAccent, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = NornirColors.SpendFilledAccent, contentColor = Color.White),
                 modifier = Modifier.fillMaxWidth().height(50.dp)
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -923,56 +950,184 @@ private fun SpendKpiColumn(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ExpenseRow(
     item: ExpenseRecordEntity,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onDelete: () -> Unit
 ) {
     val tint = NornirColors.expenseCategoryColor(item.category)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 62.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
+    var menuExpanded by remember(item.id) { mutableStateOf(false) }
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
             modifier = Modifier
-                .size(36.dp)
-                .background(tint.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .heightIn(min = 62.dp)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = { menuExpanded = true }
+                )
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                NornirIcons.expenseCategory(item.category),
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(18.dp)
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .background(tint.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    NornirIcons.expenseCategory(item.category),
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    item.merchant,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "${item.category.title} · ${DayKeyFormatter.timeString(item.occurredAt)}",
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = "${if (item.isIncome) "+" else "-"}¥${formatMoney(item.amount)}",
+                style = MaterialTheme.typography.bodyLarge.tabular(),
+                fontWeight = FontWeight.SemiBold,
+                color = if (item.isIncome) NornirColors.TrainAccent else MaterialTheme.colorScheme.onSurface
             )
         }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                item.merchant,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false }
+        ) {
+            DropdownMenuItem(
+                text = { Text("编辑 / 改分类") },
+                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                onClick = {
+                    menuExpanded = false
+                    onClick()
+                }
             )
-            Text(
-                "${item.category.title} · ${DayKeyFormatter.timeString(item.occurredAt)}",
-                style = MaterialTheme.typography.labelSmall.tabular(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            DropdownMenuItem(
+                text = { Text("删除", color = NornirColors.Coral) },
+                leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = NornirColors.Coral) },
+                onClick = {
+                    menuExpanded = false
+                    onDelete()
+                }
             )
         }
-        Text(
-            text = "${if (item.isIncome) "+" else "-"}¥${formatMoney(item.amount)}",
-            style = MaterialTheme.typography.bodyLarge.tabular(),
-            fontWeight = FontWeight.SemiBold,
-            color = if (item.isIncome) NornirColors.TrainAccent else MaterialTheme.colorScheme.onSurface
-        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SpendMonthPickerSheet(
+    displayedMonth: YearMonth,
+    onSelectMonth: (YearMonth) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val currentYm = remember { YearMonth.now() }
+    val yearRange = remember(currentYm) { ((currentYm.year - 4)..(currentYm.year + 1)).toList() }
+    var selectedYear by remember(displayedMonth) { mutableStateOf(displayedMonth.year) }
+
+    NornirModalSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("选择账单月份", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { onSelectMonth(currentYm) }) {
+                    Text("回到本月", color = NornirColors.SpendAccent, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                yearRange.forEach { yr ->
+                    val active = yr == selectedYear
+                    Surface(
+                        color = if (active) NornirColors.SpendFilledAccent else MaterialTheme.colorScheme.surface,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { selectedYear = yr }
+                    ) {
+                        Text(
+                            "${yr}年",
+                            style = MaterialTheme.typography.labelLarge.tabular(),
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            }
+
+            NornirCard(contentPadding = PaddingValues(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    (1..12).chunked(4).forEach { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            row.forEach { month ->
+                                val ym = YearMonth.of(selectedYear, month)
+                                val isSel = ym == displayedMonth
+                                val isCur = ym == currentYm
+                                Surface(
+                                    color = when {
+                                        isSel -> NornirColors.SpendFilledAccent
+                                        isCur -> NornirColors.SpendAccent.copy(alpha = 0.14f)
+                                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onSelectMonth(ym) }
+                                ) {
+                                    Text(
+                                        "${month}月",
+                                        style = MaterialTheme.typography.bodyMedium.tabular(),
+                                        fontWeight = if (isSel || isCur) FontWeight.Bold else FontWeight.Medium,
+                                        color = when {
+                                            isSel -> Color.White
+                                            isCur -> NornirColors.SpendAccent
+                                            else -> MaterialTheme.colorScheme.onSurface
+                                        },
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 12.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

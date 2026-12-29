@@ -7,6 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -143,7 +146,9 @@ import com.nornir.app.system.PaymentNotificationListener
 import com.nornir.app.ui.spend.AutomationGuideSheet
 import com.nornir.app.ui.theme.NornirCard
 import com.nornir.app.ui.theme.NornirColors
+import com.nornir.app.ui.theme.NornirModalSheet
 import com.nornir.app.ui.theme.NornirSettingsIconBadge
+import com.nornir.app.ui.theme.rememberSheetBodyScrollBlocker
 import com.nornir.app.ui.theme.tabular
 import com.nornir.app.ui.train.BodyProfileGoalSheet
 import kotlinx.coroutines.Dispatchers
@@ -163,7 +168,7 @@ fun SettingsSheet(
     val context = LocalContext.current
     val app = remember(context) { NornirApplication.from(context) }
     val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
 
     val config by app.configStore.configFlow.collectAsState()
     var currentDestination by remember(initialDestination) { mutableStateOf(initialDestination) }
@@ -174,11 +179,9 @@ fun SettingsSheet(
     var isSyncingCalendar by remember { mutableStateOf(false) }
     var healthAuthNote by remember { mutableStateOf<String?>(null) }
     var notifPermissionGranted by remember {
-        mutableStateOf(
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        )
+        mutableStateOf(app.autoExpenseNotifier.hasNotificationPermission())
     }
+    var didPromptNotifOnce by remember { mutableStateOf(false) }
 
     val healthAvailable = remember { app.healthConnectManager.isAvailable() }
     val notificationListenerActive = remember(config.autoNotificationBookkeeping) {
@@ -248,17 +251,16 @@ fun SettingsSheet(
         SettingsDestination.DIAGNOSTICS -> "诊断日志"
     }
 
-    ModalBottomSheet(
+    NornirModalSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+        sheetGesturesEnabled = currentDestination != SettingsDestination.NAVIGATION
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.92f)
         ) {
-            // Unified Sheet Header
+            // Unified Sticky Sheet Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -287,69 +289,85 @@ fun SettingsSheet(
                 }
             }
 
-            when (currentDestination) {
-                null -> SettingsHomeContent(
-                    config = config,
-                    logUsedKb = logStats.diskUsedKb,
-                    healthAvailable = healthAvailable,
-                    notificationListenerActive = notificationListenerActive,
-                    notifPermissionGranted = notifPermissionGranted,
-                    calendarAuthNote = calendarAuthNote,
-                    isSyncingCalendar = isSyncingCalendar,
-                    healthAuthNote = healthAuthNote,
-                    onNavigate = { dest ->
-                        if (dest == SettingsDestination.DIAGNOSTICS) {
-                            logStats = NornirLogStore.storageStats()
-                        }
-                        currentDestination = dest
-                    },
-                    onOpenBodyProfile = { showBodyProfileSheet = true },
-                    onOpenAutoBookkeeping = { showAutomationGuide = true },
-                    onToggleCalendar = { enabled ->
-                        if (enabled) {
-                            if (app.calendarSyncManager.hasCalendarPermission()) {
-                                scope.launch { app.configStore.setSyncCalendar(true) }
-                                runCalendarBackfill()
-                            } else {
-                                calendarPermLauncher.launch(
-                                    arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
-                                )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .nestedScroll(scrollBlocker)
+            ) {
+                when (currentDestination) {
+                    null -> SettingsHomeContent(
+                        config = config,
+                        logUsedKb = logStats.diskUsedKb,
+                        healthAvailable = healthAvailable,
+                        notificationListenerActive = notificationListenerActive,
+                        notifPermissionGranted = notifPermissionGranted,
+                        calendarAuthNote = calendarAuthNote,
+                        isSyncingCalendar = isSyncingCalendar,
+                        healthAuthNote = healthAuthNote,
+                        onNavigate = { dest ->
+                            if (dest == SettingsDestination.DIAGNOSTICS) {
+                                logStats = NornirLogStore.storageStats()
                             }
-                        } else {
-                            scope.launch { app.configStore.setSyncCalendar(false) }
-                            calendarAuthNote = null
-                        }
-                    },
-                    onSyncCalendarNow = { runCalendarBackfill() },
-                    onToggleHealth = { enabled ->
-                        if (enabled) {
-                            scope.launch {
-                                if (app.healthConnectManager.hasWritePermission()) {
-                                    app.configStore.setSyncHealthConnect(true)
-                                    healthAuthNote = "已连接 Health Connect。"
+                            currentDestination = dest
+                        },
+                        onOpenBodyProfile = { showBodyProfileSheet = true },
+                        onOpenAutoBookkeeping = { showAutomationGuide = true },
+                        onToggleCalendar = { enabled ->
+                            if (enabled) {
+                                if (app.calendarSyncManager.hasCalendarPermission()) {
+                                    scope.launch { app.configStore.setSyncCalendar(true) }
+                                    runCalendarBackfill()
                                 } else {
-                                    healthPermLauncher.launch(app.healthConnectManager.writeNutritionPermissions)
+                                    calendarPermLauncher.launch(
+                                        arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
+                                    )
+                                }
+                            } else {
+                                scope.launch { app.configStore.setSyncCalendar(false) }
+                                calendarAuthNote = null
+                            }
+                        },
+                        onSyncCalendarNow = { runCalendarBackfill() },
+                        onToggleHealth = { enabled ->
+                            if (enabled) {
+                                scope.launch {
+                                    if (app.healthConnectManager.hasWritePermission()) {
+                                        app.configStore.setSyncHealthConnect(true)
+                                        healthAuthNote = "已连接 Health Connect。"
+                                    } else {
+                                        healthPermLauncher.launch(app.healthConnectManager.writeNutritionPermissions)
+                                    }
+                                }
+                            } else {
+                                scope.launch { app.configStore.setSyncHealthConnect(false) }
+                                healthAuthNote = null
+                            }
+                        },
+                        onRequestNotificationPermission = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifPermissionGranted && !didPromptNotifOnce) {
+                                didPromptNotifOnce = true
+                                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        }
+                                    )
                                 }
                             }
-                        } else {
-                            scope.launch { app.configStore.setSyncHealthConnect(false) }
-                            healthAuthNote = null
                         }
-                    },
-                    onRequestNotificationPermission = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        }
-                    }
-                )
-                SettingsDestination.AI_CONFIG -> AIConfigSubpage(config = config)
-                SettingsDestination.AI_PERMISSIONS -> AIPermissionsSubpage(config = config)
-                SettingsDestination.NAVIGATION -> NavigationCustomizationSubpage(config = config)
-                SettingsDestination.TRAIN_PREFS -> TrainPrefsSubpage(config = config)
-                SettingsDestination.MEALS_GOAL -> MealsGoalSubpage(config = config)
-                SettingsDestination.SPEND_BUDGET -> SpendBudgetSubpage(config = config)
-                SettingsDestination.DATA_BACKUP -> DataBackupSubpage(config = config)
-                SettingsDestination.DIAGNOSTICS -> DiagnosticLogsSubpage()
+                    )
+                    SettingsDestination.AI_CONFIG -> AIConfigSubpage(config = config)
+                    SettingsDestination.AI_PERMISSIONS -> AIPermissionsSubpage(config = config)
+                    SettingsDestination.NAVIGATION -> NavigationCustomizationSubpage(config = config)
+                    SettingsDestination.TRAIN_PREFS -> TrainPrefsSubpage(config = config)
+                    SettingsDestination.MEALS_GOAL -> MealsGoalSubpage(config = config)
+                    SettingsDestination.SPEND_BUDGET -> SpendBudgetSubpage(config = config)
+                    SettingsDestination.DATA_BACKUP -> DataBackupSubpage(config = config)
+                    SettingsDestination.DIAGNOSTICS -> DiagnosticLogsSubpage()
+                }
             }
         }
     }
@@ -505,6 +523,14 @@ private fun SettingsHomeContent(
                         enabled = !isSyncingCalendar,
                         modifier = Modifier.padding(start = 52.dp, bottom = 4.dp)
                     ) {
+                        if (isSyncingCalendar) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = NornirColors.TrainAccent
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
                         Text(
                             if (isSyncingCalendar) "正在同步已有训练记录…" else "立即同步已有训练到日历",
                             style = MaterialTheme.typography.labelMedium,
@@ -523,17 +549,15 @@ private fun SettingsHomeContent(
                         onCheckedChange = onToggleHealth
                     )
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    SettingsRowDivider()
-                    SettingsNavRow(
-                        icon = Icons.Rounded.NotificationsActive,
-                        badgeColor = NornirColors.MealsAccent,
-                        title = "记账结果通知",
-                        summary = if (notifPermissionGranted) "已开启" else "去开启",
-                        summaryColor = if (notifPermissionGranted) NornirColors.TrainAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        onClick = onRequestNotificationPermission
-                    )
-                }
+                SettingsRowDivider()
+                SettingsNavRow(
+                    icon = Icons.Rounded.NotificationsActive,
+                    badgeColor = NornirColors.MealsAccent,
+                    title = "记账结果通知",
+                    summary = if (notifPermissionGranted) "已开启" else "去开启",
+                    summaryColor = if (notifPermissionGranted) NornirColors.TrainAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    onClick = onRequestNotificationPermission
+                )
             }
         }
 
@@ -1713,7 +1737,9 @@ private fun DiagnosticLogsSubpage() {
                         Text(NornirLogStore.formatTimestamp(entry.timestampMs).takeLast(12), style = MaterialTheme.typography.labelSmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text(entry.message, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                    SelectionContainer {
+                        Text(entry.message, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                    }
                 }
             }
         }

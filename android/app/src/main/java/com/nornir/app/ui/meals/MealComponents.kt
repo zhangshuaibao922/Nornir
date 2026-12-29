@@ -36,12 +36,20 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,7 +58,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -59,9 +66,9 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +80,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -89,15 +97,21 @@ import coil.compose.AsyncImage
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import com.nornir.app.NornirApplication
+import com.nornir.app.data.local.AIConsentPurpose
 import com.nornir.app.data.local.MealAnalysisStatus
 import com.nornir.app.data.local.MealFoodItem
 import com.nornir.app.data.local.MealRecordEntity
 import com.nornir.app.data.local.MealType
 import com.nornir.app.domain.AIVisionClient
+import com.nornir.app.domain.BarcodeFoodLookup
+import com.nornir.app.domain.BarcodeLookupOutcome
+import com.nornir.app.domain.BarcodeLookupSource
 import com.nornir.app.domain.DayKeyFormatter
 import com.nornir.app.ui.theme.NornirCard
 import com.nornir.app.ui.theme.NornirColors
 import com.nornir.app.ui.theme.NornirIcons
+import com.nornir.app.ui.theme.NornirModalSheet
+import com.nornir.app.ui.theme.rememberSheetBodyScrollBlocker
 import com.nornir.app.ui.theme.tabular
 import kotlinx.coroutines.launch
 import java.io.File
@@ -120,11 +134,16 @@ fun MealDetailSheet(
     val app = remember(context) { NornirApplication.from(context) }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
 
     var title by remember(meal.id) { mutableStateOf(meal.title) }
     var mealType by remember(meal.id) { mutableStateOf(meal.mealType) }
     var portionMultiplier by remember(meal.id, meal.portionMultiplier) { mutableDoubleStateOf(meal.portionMultiplier) }
+    var baseCaloriesText by remember(meal.id, meal.baseCalories) { mutableStateOf(formatCleanNutrition(meal.baseCalories)) }
+    var baseProteinText by remember(meal.id, meal.baseProtein) { mutableStateOf(formatCleanNutrition(meal.baseProtein)) }
+    var baseCarbsText by remember(meal.id, meal.baseCarbs) { mutableStateOf(formatCleanNutrition(meal.baseCarbs)) }
+    var baseFatText by remember(meal.id, meal.baseFat) { mutableStateOf(formatCleanNutrition(meal.baseFat)) }
+    var showManualNutritionEditor by remember(meal.id) { mutableStateOf(false) }
     var extraHint by remember { mutableStateOf("") }
     var isReanalyzing by remember { mutableStateOf(false) }
     var reanalyzeError by remember { mutableStateOf<String?>(null) }
@@ -133,26 +152,35 @@ fun MealDetailSheet(
     val multipliers = listOf(0.5, 0.75, 1.0, 1.25, 1.5)
     val healthAvailable = remember { app.healthConnectManager.isAvailable() }
 
-    val effectiveCal = meal.baseCalories * portionMultiplier
-    val effectiveProt = meal.baseProtein * portionMultiplier
-    val effectiveCarbs = meal.baseCarbs * portionMultiplier
-    val effectiveFat = meal.baseFat * portionMultiplier
+    val liveBaseCal = parseNonNegative(baseCaloriesText)
+    val liveBaseProt = parseNonNegative(baseProteinText)
+    val liveBaseCarbs = parseNonNegative(baseCarbsText)
+    val liveBaseFat = parseNonNegative(baseFatText)
 
-    ModalBottomSheet(
-        onDismissRequest = {
-            scope.launch {
-                app.database.mealDao().upsertMeal(
-                    meal.copy(
-                        title = title,
-                        mealTypeRaw = mealType.rawValue,
-                        portionMultiplier = portionMultiplier
-                    )
+    val effectiveCal = liveBaseCal * portionMultiplier
+    val effectiveProt = liveBaseProt * portionMultiplier
+    val effectiveCarbs = liveBaseCarbs * portionMultiplier
+    val effectiveFat = liveBaseFat * portionMultiplier
+
+    fun persistAndDismiss() {
+        scope.launch {
+            app.database.mealDao().upsertMeal(
+                meal.copy(
+                    title = title.trim().ifEmpty { meal.title },
+                    mealTypeRaw = mealType.rawValue,
+                    portionMultiplier = portionMultiplier,
+                    baseCalories = liveBaseCal,
+                    baseProtein = liveBaseProt,
+                    baseCarbs = liveBaseCarbs,
+                    baseFat = liveBaseFat
                 )
-            }
-            onDismiss()
-        },
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+            )
+        }
+        onDismiss()
+    }
+
+    NornirModalSheet(
+        onDismissRequest = { persistAndDismiss() }
     ) {
         Column(
             modifier = Modifier
@@ -173,24 +201,14 @@ fun MealDetailSheet(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(onClick = {
-                    scope.launch {
-                        app.database.mealDao().upsertMeal(
-                            meal.copy(
-                                title = title,
-                                mealTypeRaw = mealType.rawValue,
-                                portionMultiplier = portionMultiplier
-                            )
-                        )
-                    }
-                    onDismiss()
-                }) { Text("完成", fontWeight = FontWeight.SemiBold) }
+                TextButton(onClick = { persistAndDismiss() }) { Text("完成", fontWeight = FontWeight.SemiBold) }
             }
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+                    .nestedScroll(scrollBlocker)
                     .verticalScroll(rememberScrollState())
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -244,6 +262,10 @@ fun MealDetailSheet(
                                                 app.database.mealDao().upsertMeal(updated)
                                                 title = result.title
                                                 portionMultiplier = 1.0
+                                                baseCaloriesText = formatCleanNutrition(result.totalCalories)
+                                                baseProteinText = formatCleanNutrition(result.totalProtein)
+                                                baseCarbsText = formatCleanNutrition(result.totalCarbs)
+                                                baseFatText = formatCleanNutrition(result.totalFat)
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             }.onFailure { err ->
                                                 reanalyzeError = err.message ?: "重新识别失败"
@@ -262,6 +284,7 @@ fun MealDetailSheet(
                                     if (title.contains("拍照识图失败")) {
                                         title = "${mealType.title}记录"
                                     }
+                                    showManualNutritionEditor = true
                                     scope.launch {
                                         app.database.mealDao().upsertMeal(
                                             meal.copy(title = title, statusRaw = MealAnalysisStatus.MANUAL.rawValue)
@@ -430,6 +453,71 @@ fun MealDetailSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showManualNutritionEditor = !showManualNutritionEditor }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            if (showManualNutritionEditor) Icons.Rounded.ExpandLess else Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = NornirColors.MealsAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            if (showManualNutritionEditor) "收起手动热量编辑" else "手动微调热量与营养素",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = NornirColors.MealsAccent
+                        )
+                    }
+
+                    if (showManualNutritionEditor) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = baseCaloriesText,
+                                onValueChange = { baseCaloriesText = it },
+                                label = { Text("基础热量 (kcal)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = baseProteinText,
+                                onValueChange = { baseProteinText = it },
+                                label = { Text("蛋白质 (g)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = baseCarbsText,
+                                onValueChange = { baseCarbsText = it },
+                                label = { Text("碳水 (g)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = baseFatText,
+                                onValueChange = { baseFatText = it },
+                                label = { Text("脂肪 (g)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
 
                 // Dish breakdown
@@ -538,6 +626,10 @@ fun MealDetailSheet(
                                             app.database.mealDao().upsertMeal(updated)
                                             title = result.title
                                             portionMultiplier = 1.0
+                                            baseCaloriesText = formatCleanNutrition(result.totalCalories)
+                                            baseProteinText = formatCleanNutrition(result.totalProtein)
+                                            baseCarbsText = formatCleanNutrition(result.totalCarbs)
+                                            baseFatText = formatCleanNutrition(result.totalFat)
                                             extraHint = ""
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         } catch (e: Exception) {
@@ -624,6 +716,27 @@ private fun MacroBadge(title: String, grams: Double, color: Color) {
 private fun formatMultiplier(m: Double): String =
     if (m % 1.0 == 0.0) m.toInt().toString() else String.format(Locale.US, "%.2g", m)
 
+private sealed class ManualBarcodeBannerState {
+    data object Idle : ManualBarcodeBannerState()
+    data class Loading(val barcode: String) : ManualBarcodeBannerState()
+    data class Found(val sourceTitle: String, val detail: String) : ManualBarcodeBannerState()
+    data class NotFound(val barcode: String) : ManualBarcodeBannerState()
+    data class Error(val message: String) : ManualBarcodeBannerState()
+}
+
+private fun parseNonNegative(text: String): Double =
+    max(0.0, text.trim().replace(",", ".").toDoubleOrNull() ?: 0.0)
+
+private fun formatCleanNutrition(value: Double): String {
+    if (value <= 0.0) return "0"
+    val rounded = kotlin.math.round(value)
+    return if (abs(rounded - value) < 0.05) {
+        rounded.toInt().toString()
+    } else {
+        String.format(Locale.US, "%.1f", value)
+    }
+}
+
 // MARK: - Manual & Barcode Meal Entry Sheet (Zero-Key Usable!)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -636,37 +749,151 @@ fun ManualMealSheet(
     val context = LocalContext.current
     val app = remember(context) { NornirApplication.from(context) }
     val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptic = LocalHapticFeedback.current
+    val config by app.configStore.configFlow.collectAsState()
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
 
     var mealType by remember(initialMealType) { mutableStateOf(initialMealType ?: MealType.suggested()) }
     var title by remember { mutableStateOf("") }
-    var caloriesText by remember { mutableStateOf("450") }
-    var proteinText by remember { mutableStateOf("25") }
-    var carbsText by remember { mutableStateOf("50") }
-    var fatText by remember { mutableStateOf("14") }
+    // NEVER pre-fill fabricated calories/macros — keep empty until user enters or real lookup succeeds
+    var caloriesText by remember { mutableStateOf("") }
+    var proteinText by remember { mutableStateOf("") }
+    var carbsText by remember { mutableStateOf("") }
+    var fatText by remember { mutableStateOf("") }
     var barcode by remember { mutableStateOf("") }
+    var barcodeBanner by remember { mutableStateOf<ManualBarcodeBannerState>(ManualBarcodeBannerState.Idle) }
     var showBarcodeScanner by remember { mutableStateOf(false) }
+
+    // Nutrition label AI capture
+    var showLabelCamera by remember { mutableStateOf(false) }
+    var isAnalyzingLabel by remember { mutableStateOf(false) }
+    var labelError by remember { mutableStateOf<String?>(null) }
+    var pendingLabelUriForConsent by remember { mutableStateOf<Uri?>(null) }
+    var showLabelConsentDialog by remember { mutableStateOf(false) }
+    var pendingCameraAction by remember { mutableStateOf("barcode") }
+
+    // Offline per-100g/100ml nutrition label converter (supports kJ -> kcal)
+    var showLabelCalculator by remember { mutableStateOf(false) }
+    var per100EnergyText by remember { mutableStateOf("") }
+    var energyIsKj by remember { mutableStateOf(true) }
+    var per100ProteinText by remember { mutableStateOf("") }
+    var per100CarbsText by remember { mutableStateOf("") }
+    var per100FatText by remember { mutableStateOf("") }
+    var netAmountText by remember { mutableStateOf("100") }
+
+    fun runLabelPhotoAnalysis(uri: Uri) {
+        scope.launch {
+            val snapshot = app.configStore.currentConfig().aiSnapshot
+            if (!snapshot.isConfigured) {
+                labelError = "请先在设置中配置 AI API Key。"
+                return@launch
+            }
+            isAnalyzingLabel = true
+            labelError = null
+            runCatching {
+                val bytes = AIVisionClient.compressPhotoFromUri(context, uri)
+                AIVisionClient.analyzeNutritionLabelPhoto(bytes, barcode, snapshot)
+            }.onSuccess { result ->
+                if (title.isBlank() || title.startsWith("包装食品 (")) {
+                    title = result.title
+                }
+                caloriesText = formatCleanNutrition(result.totalCalories)
+                proteinText = formatCleanNutrition(result.totalProtein)
+                carbsText = formatCleanNutrition(result.totalCarbs)
+                fatText = formatCleanNutrition(result.totalFat)
+                val note = result.confidenceNote.ifBlank { result.summary }.ifBlank { "请核对上方数值后点击保存" }
+                barcodeBanner = ManualBarcodeBannerState.Found("已按营养成分表识别填入", note)
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            }.onFailure { err ->
+                labelError = err.message ?: "营养成分表识别失败，请重试或手动填写。"
+            }
+            isAnalyzingLabel = false
+        }
+    }
+
+    fun handleLabelCaptured(uri: Uri) {
+        if (!config.aiSnapshot.isConfigured) {
+            labelError = "请先在设置中配置 AI API Key。"
+            return
+        }
+        if (!config.hasAcceptedConsent(AIConsentPurpose.MEAL_PHOTO)) {
+            pendingLabelUriForConsent = uri
+            showLabelConsentDialog = true
+            return
+        }
+        runLabelPhotoAnalysis(uri)
+    }
+
+    fun handleScannedBarcode(code: String) {
+        val trimmed = code.trim()
+        if (trimmed.isEmpty()) return
+        barcode = trimmed
+        labelError = null
+        barcodeBanner = ManualBarcodeBannerState.Loading(trimmed)
+        scope.launch {
+            val outcome = BarcodeFoodLookup.lookup(trimmed) { b ->
+                app.database.mealDao().findLatestByBarcode(b)
+            }
+            when (outcome) {
+                is BarcodeLookupOutcome.Found -> {
+                    val p = outcome.product
+                    title = p.name
+                    caloriesText = formatCleanNutrition(p.calories)
+                    proteinText = formatCleanNutrition(p.proteinGrams)
+                    carbsText = formatCleanNutrition(p.carbsGrams)
+                    fatText = formatCleanNutrition(p.fatGrams)
+                    barcodeBanner = ManualBarcodeBannerState.Found(
+                        sourceTitle = if (p.source == BarcodeLookupSource.LOCAL_HISTORY) "已从本地条码记录匹配" else "已从公共条码库匹配",
+                        detail = p.basisLabel
+                    )
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
+                is BarcodeLookupOutcome.NotFound -> {
+                    barcodeBanner = ManualBarcodeBannerState.NotFound(outcome.barcode)
+                    showLabelCalculator = true
+                }
+                is BarcodeLookupOutcome.NetworkError -> {
+                    barcodeBanner = ManualBarcodeBannerState.Error(outcome.message)
+                    showLabelCalculator = true
+                }
+            }
+        }
+    }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) showBarcodeScanner = true
+        if (granted) {
+            if (pendingCameraAction == "label") showLabelCamera = true else showBarcodeScanner = true
+        }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+    fun requestCameraAndRun(action: String) {
+        pendingCameraAction = action
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            if (action == "label") showLabelCamera = true else showBarcodeScanner = true
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    NornirModalSheet(
+        onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .fillMaxHeight(0.92f)
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            // Sticky Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 TextButton(onClick = onDismiss) { Text("取消") }
                 Text(
                     "手动 / 扫码记餐",
@@ -678,10 +905,10 @@ fun ManualMealSheet(
                 TextButton(
                     enabled = title.trim().isNotEmpty(),
                     onClick = {
-                        val cal = max(0.0, caloriesText.toDoubleOrNull() ?: 0.0)
-                        val prot = max(0.0, proteinText.toDoubleOrNull() ?: 0.0)
-                        val carb = max(0.0, carbsText.toDoubleOrNull() ?: 0.0)
-                        val fat = max(0.0, fatText.toDoubleOrNull() ?: 0.0)
+                        val cal = parseNonNegative(caloriesText)
+                        val prot = parseNonNegative(proteinText)
+                        val carb = parseNonNegative(carbsText)
+                        val fat = parseNonNegative(fatText)
                         val foodName = title.trim()
                         val item = MealFoodItem(
                             name = foodName,
@@ -716,83 +943,306 @@ fun ManualMealSheet(
                 ) { Text("保存", fontWeight = FontWeight.SemiBold) }
             }
 
-            NornirCard {
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    MealType.entries.forEachIndexed { idx, type ->
-                        SegmentedButton(
-                            selected = mealType == type,
-                            onClick = { mealType = type },
-                            shape = SegmentedButtonDefaults.itemShape(idx, MealType.entries.size),
-                            label = { Text(type.title, style = MaterialTheme.typography.labelSmall) }
+            // Scrollable Body (Isolated from sheet swipe-to-dismiss)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .nestedScroll(scrollBlocker)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 6.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                NornirCard {
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        MealType.entries.forEachIndexed { idx, type ->
+                            SegmentedButton(
+                                selected = mealType == type,
+                                onClick = { mealType = type },
+                                shape = SegmentedButtonDefaults.itemShape(idx, MealType.entries.size),
+                                icon = {},
+                                label = { Text(type.title, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("食物名称（如：名仁柠檬苏打水 / 鸡胸肉沙拉）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { requestCameraAndRun("barcode") },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (barcode.isEmpty()) "扫描包装食品条形码" else "重扫条码（当前：$barcode）")
+                    }
+
+                    // Honest barcode lookup feedback banner
+                    when (val state = barcodeBanner) {
+                        is ManualBarcodeBannerState.Idle -> Unit
+                        is ManualBarcodeBannerState.Loading -> {
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = NornirColors.MealsAccent)
+                                Text(
+                                    "正在查询条码 ${state.barcode}…",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        is ManualBarcodeBannerState.Found -> {
+                            Spacer(Modifier.height(10.dp))
+                            Surface(
+                                color = NornirColors.TrainAccent.copy(alpha = 0.10f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = NornirColors.TrainAccent, modifier = Modifier.size(15.dp))
+                                        Text(state.sourceTitle, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = NornirColors.TrainAccent)
+                                    }
+                                    Text(state.detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                        is ManualBarcodeBannerState.NotFound -> {
+                            Spacer(Modifier.height(10.dp))
+                            Surface(
+                                color = NornirColors.MealsAccent.copy(alpha = 0.10f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Icon(Icons.Rounded.Info, contentDescription = null, tint = NornirColors.MealsAccent, modifier = Modifier.size(15.dp))
+                                        Text("公共条码库暂未收录（${state.barcode}）", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = NornirColors.MealsAccent)
+                                    }
+                                    Text(
+                                        "不会自动填入估算值。可拍包装「营养成分表」让 AI 精准换算，或用下方换算器对照标签填入（保存后下次扫同一条码会自动记住）。",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        is ManualBarcodeBannerState.Error -> {
+                            Spacer(Modifier.height(10.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = NornirColors.Amber, modifier = Modifier.size(15.dp))
+                                Text(state.message, style = MaterialTheme.typography.labelSmall, color = NornirColors.Amber)
+                            }
+                        }
+                    }
+
+                    if (config.aiSnapshot.isConfigured) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            enabled = !isAnalyzingLabel,
+                            onClick = { requestCameraAndRun("label") },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (isAnalyzingLabel) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = NornirColors.MealsAccent)
+                                Spacer(Modifier.width(8.dp))
+                                Text("正在读取营养成分表…")
+                            } else {
+                                Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp), tint = NornirColors.MealsAccent)
+                                Spacer(Modifier.width(8.dp))
+                                Text("拍包装「营养成分表」AI 精准换算", color = NornirColors.MealsAccent)
+                            }
+                        }
+                    }
+
+                    if (labelError != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(labelError.orEmpty(), style = MaterialTheme.typography.labelSmall, color = NornirColors.Coral)
+                    }
+                }
+
+                NornirCard {
+                    Text(
+                        "热量与营养素（按实际摄入总量）",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = caloriesText,
+                            onValueChange = { caloriesText = it },
+                            label = { Text("热量 (kcal)") },
+                            placeholder = { Text("0") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = proteinText,
+                            onValueChange = { proteinText = it },
+                            label = { Text("蛋白质 (g)") },
+                            placeholder = { Text("0") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = carbsText,
+                            onValueChange = { carbsText = it },
+                            label = { Text("碳水 (g)") },
+                            placeholder = { Text("0") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = fatText,
+                            onValueChange = { fatText = it },
+                            label = { Text("脂肪 (g)") },
+                            placeholder = { Text("0") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (barcode.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "保存后将记住条码 $barcode 对应的真实营养数据，下次扫码自动填充。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("食物名称（如：鸡胸肉沙拉 / 蛋白粉 1 勺）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = {
-                        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                            PackageManager.PERMISSION_GRANTED
-                        if (granted) {
-                            showBarcodeScanner = true
-                        } else {
-                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (barcode.isEmpty()) "扫描包装食品条形码" else "已扫条码：$barcode")
-                }
-            }
 
-            NornirCard {
-                Text("热量与营养素", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = caloriesText,
-                        onValueChange = { caloriesText = it },
-                        label = { Text("热量 (kcal)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = proteinText,
-                        onValueChange = { proteinText = it },
-                        label = { Text("蛋白质 (g)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = carbsText,
-                        onValueChange = { carbsText = it },
-                        label = { Text("碳水 (g)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = fatText,
-                        onValueChange = { fatText = it },
-                        label = { Text("脂肪 (g)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
+                // Offline per-100g / per-100mL nutrition label calculator (supports Chinese kJ -> kcal)
+                NornirCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showLabelCalculator = !showLabelCalculator }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("营养成分表换算器", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text("每 100g / 100mL 换算总量 · 支持千焦 kJ → kcal", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Icon(
+                            if (showLabelCalculator) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (showLabelCalculator) {
+                        Spacer(Modifier.height(10.dp))
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            SegmentedButton(
+                                selected = energyIsKj,
+                                onClick = { energyIsKj = true },
+                                shape = SegmentedButtonDefaults.itemShape(0, 2),
+                                icon = {},
+                                label = { Text("千焦 (kJ)") }
+                            )
+                            SegmentedButton(
+                                selected = !energyIsKj,
+                                onClick = { energyIsKj = false },
+                                shape = SegmentedButtonDefaults.itemShape(1, 2),
+                                icon = {},
+                                label = { Text("千卡 (kcal)") }
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = per100EnergyText,
+                                onValueChange = { per100EnergyText = it },
+                                label = { Text(if (energyIsKj) "每100 能量(kJ)" else "每100 热量(kcal)") },
+                                placeholder = { Text("0") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = netAmountText,
+                                onValueChange = { netAmountText = it },
+                                label = { Text("净含量 (g/mL)") },
+                                placeholder = { Text("100") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = per100ProteinText,
+                                onValueChange = { per100ProteinText = it },
+                                label = { Text("蛋白/100") },
+                                placeholder = { Text("0") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = per100CarbsText,
+                                onValueChange = { per100CarbsText = it },
+                                label = { Text("碳水/100") },
+                                placeholder = { Text("0") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = per100FatText,
+                                onValueChange = { per100FatText = it },
+                                label = { Text("脂肪/100") },
+                                placeholder = { Text("0") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                val totals = BarcodeFoodLookup.computeFromNutritionLabel(
+                                    energyPer100 = parseNonNegative(per100EnergyText),
+                                    energyIsKj = energyIsKj,
+                                    proteinPer100 = parseNonNegative(per100ProteinText),
+                                    carbsPer100 = parseNonNegative(per100CarbsText),
+                                    fatPer100 = parseNonNegative(per100FatText),
+                                    netAmount = parseNonNegative(netAmountText)
+                                )
+                                caloriesText = formatCleanNutrition(totals.calories)
+                                proteinText = formatCleanNutrition(totals.proteinGrams)
+                                carbsText = formatCleanNutrition(totals.carbsGrams)
+                                fatText = formatCleanNutrition(totals.fatGrams)
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = NornirColors.MealsFilledAccent, contentColor = Color.White),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("按净含量换算并填入上方", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
         }
@@ -802,12 +1252,47 @@ fun ManualMealSheet(
         BarcodeScannerDialog(
             onScan = { code ->
                 showBarcodeScanner = false
-                barcode = code
-                if (title.isBlank()) {
-                    title = "包装食品 (${code.takeLast(6)})"
-                }
+                handleScannedBarcode(code)
             },
             onDismiss = { showBarcodeScanner = false }
+        )
+    }
+
+    if (showLabelCamera) {
+        MealCameraDialog(
+            onCaptured = { uri ->
+                showLabelCamera = false
+                handleLabelCaptured(uri)
+            },
+            onDismiss = { showLabelCamera = false }
+        )
+    }
+
+    if (showLabelConsentDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showLabelConsentDialog = false
+                pendingLabelUriForConsent = null
+            },
+            title = { Text("允许使用 ${config.provider.title} 识别营养成分表？") },
+            text = {
+                Text("Nornir 会将包装营养成分表照片直连发送至你配置的第三方 AI 服务商（${config.provider.title} · ${config.aiSnapshot.displayHost}），不经过开发者服务器。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showLabelConsentDialog = false
+                    val uri = pendingLabelUriForConsent
+                    pendingLabelUriForConsent = null
+                    scope.launch { app.configStore.setConsent(AIConsentPurpose.MEAL_PHOTO, true) }
+                    if (uri != null) runLabelPhotoAnalysis(uri)
+                }) { Text("允许并继续") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showLabelConsentDialog = false
+                    pendingLabelUriForConsent = null
+                }) { Text("取消") }
+            }
         )
     }
 }

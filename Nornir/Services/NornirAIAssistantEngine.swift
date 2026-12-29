@@ -3046,8 +3046,13 @@ final class AssistantConversationStore {
                 }
 
                 // Append raw assistant message with tool_calls as required by OpenAI protocol
+                // Preserve full vendor wire fields (e.g. Gemini extra_content.google.thought_signature)
                 let wireToolCalls: [[String: Any]] = response.toolCalls.map { call in
-                    [
+                    if let rawData = call.rawObjectData,
+                       let rawDict = (try? JSONSerialization.jsonObject(with: rawData)) as? [String: Any] {
+                        return rawDict
+                    }
+                    return [
                         "id": call.id,
                         "type": "function",
                         "function": [
@@ -3065,6 +3070,10 @@ final class AssistantConversationStore {
                 }
                 if !response.reasoningContent.isEmpty {
                     assistantWire["reasoning_content"] = response.reasoningContent
+                }
+                if let extraData = response.extraContentData,
+                   let extraObj = try? JSONSerialization.jsonObject(with: extraData) {
+                    assistantWire["extra_content"] = extraObj
                 }
                 workingMessages.append(assistantWire)
                 var historyAssistantWire = assistantWire

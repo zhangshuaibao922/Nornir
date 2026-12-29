@@ -955,4 +955,61 @@ struct NornirCoreTests {
         #expect(skipped.restEndsAt == nil)
         #expect(NornirWidgetStore.loadPendingActions(from: testDefaults).count == 4)
     }
+
+    @Test("Barcode lookup never fabricates macros and converts kJ nutrition labels accurately")
+    func testBarcodeLookupAndNutritionLabelConversion() throws {
+        let notFoundData = Data(#"{"code":"6938309713465","status":0,"status_verbose":"product not found"}"#.utf8)
+        #expect(BarcodeFoodLookupService.parseOpenFoodFactsResponse(barcode: "6938309713465", data: notFoundData) == nil)
+
+        let cocaData = Data(#"""
+        {
+          "code": "5449000000996",
+          "status": 1,
+          "product": {
+            "brands": "Coca-Cola",
+            "product_name": "Original Taste",
+            "quantity": "330 ml",
+            "serving_size": "330 ml",
+            "nutriments": {
+              "energy-kcal_serving": 145,
+              "proteins_serving": 0,
+              "carbohydrates_serving": 36,
+              "fat_serving": 0
+            }
+          }
+        }
+        """#.utf8)
+        let product = BarcodeFoodLookupService.parseOpenFoodFactsResponse(barcode: "5449000000996", data: cocaData)
+        #expect(product != nil)
+        #expect(product?.calories == 145)
+        #expect(product?.carbsGrams == 36)
+
+        // 34 kJ/100mL & 2g carbs/100mL * 500mL => 41 kcal & 10g carbs
+        let converted = BarcodeFoodLookupService.computeFromNutritionLabel(
+            energyPer100: 34,
+            energyIsKj: true,
+            proteinPer100: 0,
+            carbsPer100: 2,
+            fatPer100: 0,
+            netAmount: 500
+        )
+        #expect(converted.calories == 41)
+        #expect(converted.carbsGrams == 10)
+    }
+
+    @Test("AIChatToolCall preserves raw Gemini thought_signature payload")
+    func testGeminiThoughtSignaturePreserved() throws {
+        let rawObj: [String: Any] = [
+            "id": "call_1",
+            "type": "function",
+            "function": ["name": "log_completed_workout", "arguments": "{}"],
+            "extra_content": ["google": ["thought_signature": "sig_test_999"]]
+        ]
+        let rawData = try JSONSerialization.data(withJSONObject: rawObj)
+        let call = AIChatToolCall(id: "call_1", name: "log_completed_workout", argumentsJSON: "{}", rawObjectData: rawData)
+        let decoded = try JSONSerialization.jsonObject(with: try #require(call.rawObjectData)) as? [String: Any]
+        let extra = decoded?["extra_content"] as? [String: Any]
+        let google = extra?["google"] as? [String: Any]
+        #expect(google?["thought_signature"] as? String == "sig_test_999")
+    }
 }

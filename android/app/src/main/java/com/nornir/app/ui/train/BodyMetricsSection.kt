@@ -11,7 +11,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.nornir.app.ui.spend.DateTimePickerRow
+import com.nornir.app.ui.theme.NornirModalSheet
+import com.nornir.app.ui.theme.rememberSheetBodyScrollBlocker
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -1018,6 +1023,10 @@ fun LogWeightSheet(
     var weightInputText by remember { mutableStateOf(String.format(Locale.US, "%.1f", displayWeight)) }
     var optionalBfText by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
+    var recordedAtMillis by remember(targetDate) {
+        mutableStateOf(DayKeyFormatter.combineDateWithCurrentTime(targetDate))
+    }
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
 
     fun updateWeight(newVal: Double) {
         val clamped = round(newVal.coerceIn(20.0, 350.0) * 10.0) / 10.0
@@ -1025,20 +1034,19 @@ fun LogWeightSheet(
         weightInputText = String.format(Locale.US, "%.1f", clamped)
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+    NornirModalSheet(
+        onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .fillMaxHeight(0.88f)
         ) {
+            // Sticky Header
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(onClick = onDismiss) { Text("取消") }
@@ -1051,6 +1059,16 @@ fun LogWeightSheet(
                 )
                 Spacer(Modifier.width(56.dp))
             }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .nestedScroll(scrollBlocker)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
 
             NornirCard {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1152,6 +1170,11 @@ fun LogWeightSheet(
 
             NornirCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DateTimePickerRow(
+                        label = "记录时间",
+                        epochMillis = recordedAtMillis,
+                        onUpdateMillis = { recordedAtMillis = it }
+                    )
                     OutlinedTextField(
                         value = optionalBfText,
                         onValueChange = { optionalBfText = it },
@@ -1175,10 +1198,9 @@ fun LogWeightSheet(
                     val weightKg = if (isJin) displayWeight / 2.0 else displayWeight
                     val bf = optionalBfText.replace(',', '.').toDoubleOrNull()?.takeIf { it in 4.0..60.0 } ?: 0.0
                     val tier = if (bf > 0.0) BodyCompositionAdvisor.matchedTier(bf, config.bodySex) else null
-                    val ts = DayKeyFormatter.combineDateWithCurrentTime(targetDate)
                     val entity = BodyMetricRecordEntity(
-                        recordedAt = ts,
-                        dayKey = DayKeyFormatter.dayKey(targetDate),
+                        recordedAt = recordedAtMillis,
+                        dayKey = DayKeyFormatter.dayKey(recordedAtMillis),
                         weightKg = round(weightKg * 100.0) / 100.0,
                         bodyFatPercent = bf,
                         bodyFatRangeLabel = tier?.rangeLabel.orEmpty(),
@@ -1197,13 +1219,14 @@ fun LogWeightSheet(
                     .fillMaxWidth()
                     .height(50.dp),
                 shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = NornirColors.TrainAccent)
+                colors = ButtonDefaults.buttonColors(containerColor = NornirColors.TrainFilledAccent)
             ) {
                 Icon(Icons.Rounded.CheckCircle, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text("保存体重记录", fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(16.dp))
+            }
         }
     }
 }
@@ -1219,7 +1242,7 @@ fun BodyProfileGoalSheet(
     val context = LocalContext.current
     val app = remember(context) { NornirApplication.from(context) }
     val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
 
     var sex by remember { mutableStateOf(config.bodySex) }
     var isJin by remember { mutableStateOf(config.bodyWeightUnit == "jin") }
@@ -1232,18 +1255,17 @@ fun BodyProfileGoalSheet(
         )
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+    NornirModalSheet(
+        onDismissRequest = onDismiss
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Sticky Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 TextButton(onClick = onDismiss) { Text("取消") }
                 Text(
                     "身体档案与目标",
@@ -1268,55 +1290,64 @@ fun BodyProfileGoalSheet(
                 }
             }
 
-            NornirCard {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("体脂对照参考标准", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        BodySex.entries.forEachIndexed { idx, s ->
-                            SegmentedButton(
-                                selected = sex == s,
-                                onClick = { sex = s },
-                                shape = SegmentedButtonDefaults.itemShape(idx, BodySex.entries.size),
-                                icon = {}
-                            ) {
-                                Text(s.title)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .nestedScroll(scrollBlocker)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                NornirCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("体脂对照参考标准", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            BodySex.entries.forEachIndexed { idx, s ->
+                                SegmentedButton(
+                                    selected = sex == s,
+                                    onClick = { sex = s },
+                                    shape = SegmentedButtonDefaults.itemShape(idx, BodySex.entries.size),
+                                    icon = {}
+                                ) {
+                                    Text(s.title)
+                                }
                             }
                         }
-                    }
 
-                    OutlinedTextField(
-                        value = heightText,
-                        onValueChange = { heightText = it },
-                        label = { Text("身高 (cm)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                        OutlinedTextField(
+                            value = heightText,
+                            onValueChange = { heightText = it },
+                            label = { Text("身高 (cm)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth()
+                        )
 
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        listOf("kg" to false, "斤" to true).forEachIndexed { idx, (label, jin) ->
-                            SegmentedButton(
-                                selected = isJin == jin,
-                                onClick = { isJin = jin },
-                                shape = SegmentedButtonDefaults.itemShape(idx, 2),
-                                icon = {}
-                            ) {
-                                Text("单位：$label")
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            listOf("kg" to false, "斤" to true).forEachIndexed { idx, (label, jin) ->
+                                SegmentedButton(
+                                    selected = isJin == jin,
+                                    onClick = { isJin = jin },
+                                    shape = SegmentedButtonDefaults.itemShape(idx, 2),
+                                    icon = {}
+                                ) {
+                                    Text("单位：$label")
+                                }
                             }
                         }
-                    }
 
-                    OutlinedTextField(
-                        value = targetText,
-                        onValueChange = { targetText = it },
-                        label = { Text("目标体重（${if (isJin) "斤" else "kg"}，留空隐藏参考线）") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                        OutlinedTextField(
+                            value = targetText,
+                            onValueChange = { targetText = it },
+                            label = { Text("目标体重（${if (isJin) "斤" else "kg"}，留空隐藏参考线）") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
+                Spacer(Modifier.height(16.dp))
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -1331,36 +1362,68 @@ fun BodyMetricDetailSheet(
     onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
+    NornirModalSheet(
+        onDismissRequest = onDismiss
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Sticky Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text("身体记录详情", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 TextButton(onClick = onDismiss) { Text("完成") }
             }
 
-            val photoFile = record.photoPath?.let { File(it) }?.takeIf { it.exists() }
-            if (photoFile != null) {
-                AsyncImage(
-                    model = photoFile,
-                    contentDescription = "体态照片",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(240.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                )
-            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .nestedScroll(scrollBlocker)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                val photoFile = record.photoPath?.let { File(it) }?.takeIf { it.exists() }
+                if (photoFile != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(240.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                    ) {
+                        AsyncImage(
+                            model = photoFile,
+                            contentDescription = "体态照片",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxWidth().height(240.dp)
+                        )
+                        if (record.hasBodyFat) {
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.52f),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(12.dp)
+                            ) {
+                                Text(
+                                    text = buildString {
+                                        append(record.formattedBodyFat)
+                                        if (record.bodyFatRangeLabel.isNotBlank()) {
+                                            append(" (").append(record.bodyFatRangeLabel).append(")")
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.tabular(),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
 
             NornirCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1425,6 +1488,7 @@ fun BodyMetricDetailSheet(
                 Text("删除这条记录", color = NornirColors.Coral)
             }
             Spacer(Modifier.height(16.dp))
+            }
         }
     }
 }

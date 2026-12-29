@@ -5,7 +5,19 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.Settings
 import android.speech.RecognizerIntent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.nornir.app.ui.meals.MealCameraDialog
+import com.nornir.app.ui.theme.NornirModalSheet
+import com.nornir.app.ui.theme.rememberSheetBodyScrollBlocker
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -133,7 +145,7 @@ fun AIAssistantSheet(
     val app = remember(context) { NornirApplication.from(context) }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollBlocker = rememberSheetBodyScrollBlocker()
 
     val config by app.configStore.configFlow.collectAsState()
     val convState by AssistantConversationStore.state.collectAsState()
@@ -147,6 +159,9 @@ fun AIAssistantSheet(
     var draftText by remember { mutableStateOf("") }
     var attachedImageBytes by remember { mutableStateOf<ByteArray?>(null) }
     var menuExpanded by remember { mutableStateOf(false) }
+    var attachMenuExpanded by remember { mutableStateOf(false) }
+    var showCameraDialog by remember { mutableStateOf(false) }
+    var micPermissionDenied by remember { mutableStateOf(false) }
     var pendingForConsent by remember { mutableStateOf<Pair<String, ByteArray?>?>(null) }
     var showConsentDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -156,12 +171,13 @@ fun AIAssistantSheet(
         NornirTab.MEALS -> NornirColors.MealsAccent
         NornirTab.SPEND -> NornirColors.SpendAccent
     }
-    val activeFilledAccent = if (activeTab == NornirTab.TRAIN) NornirColors.TrainFilledAccent else activeAccent
+    val activeFilledAccent = when (activeTab) {
+        NornirTab.TRAIN -> NornirColors.TrainFilledAccent
+        NornirTab.MEALS -> NornirColors.MealsFilledAccent
+        NornirTab.SPEND -> NornirColors.SpendFilledAccent
+    }
 
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    fun attachUri(uri: Uri) {
         scope.launch {
             runCatching { AIVisionClient.compressPhotoFromUri(context, uri) }
                 .onSuccess { bytes ->
@@ -169,6 +185,18 @@ fun AIAssistantSheet(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 }
         }
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) attachUri(uri)
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) showCameraDialog = true
     }
 
     // Fallback system voice Activity when inline SpeechRecognizer isn't available on certain ROMs
@@ -203,7 +231,10 @@ fun AIAssistantSheet(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
+            micPermissionDenied = false
             startVoiceCapture()
+        } else {
+            micPermissionDenied = true
         }
     }
 
@@ -256,19 +287,16 @@ fun AIAssistantSheet(
         dispatchSend(text, img)
     }
 
-    ModalBottomSheet(
+    NornirModalSheet(
         onDismissRequest = {
             speechController.stopListening()
             onDismiss()
-        },
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+        }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.92f)
-                .imePadding()
         ) {
             // Top Header
             Row(
@@ -376,7 +404,8 @@ fun AIAssistantSheet(
                     state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .weight(1f)
+                        .nestedScroll(scrollBlocker),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
@@ -457,7 +486,9 @@ fun AIAssistantSheet(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        speechState.errorMessage?.let { err ->
+                        val effectiveSpeechError = speechState.errorMessage
+                            ?: if (micPermissionDenied) "未获得麦克风权限，无法进行语音口述。" else null
+                        effectiveSpeechError?.let { err ->
                             Surface(
                                 color = MaterialTheme.colorScheme.surface,
                                 shape = RoundedCornerShape(12.dp),
@@ -470,6 +501,23 @@ fun AIAssistantSheet(
                                 ) {
                                     Icon(Icons.Rounded.MicOff, contentDescription = null, tint = NornirColors.Amber, modifier = Modifier.size(16.dp))
                                     Text(err, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                                    if (micPermissionDenied) {
+                                        TextButton(
+                                            onClick = {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(
+                                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                            Uri.fromParts("package", context.packageName, null)
+                                                        )
+                                                    )
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                        ) {
+                                            Text("去设置", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = activeAccent)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -553,70 +601,118 @@ fun AIAssistantSheet(
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            IconButton(
-                                enabled = !convState.isSending,
-                                onClick = {
-                                    photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                },
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.AddPhotoAlternate,
-                                    contentDescription = "添加照片",
-                                    tint = if (attachedImageBytes == null) MaterialTheme.colorScheme.onSurfaceVariant else activeAccent
-                                )
-                            }
-
-                            OutlinedTextField(
-                                value = draftText,
-                                onValueChange = { draftText = it },
-                                placeholder = { Text(if (speechState.isRecording) "正在聆听，请直接说话…" else "输入消息或点麦克风口述…") },
-                                shape = RoundedCornerShape(24.dp),
-                                maxLines = 4,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                keyboardActions = KeyboardActions(onSend = { attemptSend() }),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                                    focusedContainerColor = MaterialTheme.colorScheme.surface
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-
-                            IconButton(
-                                enabled = !convState.isSending,
-                                onClick = { toggleVoiceInput() },
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Icon(
-                                    if (speechState.isRecording) Icons.Rounded.StopCircle else Icons.Rounded.Mic,
-                                    contentDescription = if (speechState.isRecording) "停止语音输入" else "开始语音输入",
-                                    tint = if (speechState.isRecording) NornirColors.Coral else activeAccent,
-                                    modifier = Modifier.size(if (speechState.isRecording) 28.dp else 24.dp)
-                                )
-                            }
-
-                            val canSend = !convState.isSending && (draftText.trim().isNotEmpty() || attachedImageBytes != null)
-                            IconButton(
-                                onClick = { attemptSend() },
-                                enabled = canSend,
+                            Row(
                                 modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
-                                    .background(if (canSend) activeFilledAccent else MaterialTheme.colorScheme.surfaceVariant)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                if (convState.isSending) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
-                                } else {
-                                    Icon(
-                                        Icons.Rounded.ArrowUpward,
-                                        contentDescription = "发送",
-                                        tint = if (canSend) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                Box {
+                                    IconButton(
+                                        enabled = !convState.isSending,
+                                        onClick = { attachMenuExpanded = true },
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.AddPhotoAlternate,
+                                            contentDescription = "添加照片",
+                                            tint = if (attachedImageBytes == null) MaterialTheme.colorScheme.onSurfaceVariant else activeAccent
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = attachMenuExpanded,
+                                        onDismissRequest = { attachMenuExpanded = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("拍摄照片") },
+                                            leadingIcon = { Icon(Icons.Rounded.CameraAlt, contentDescription = null) },
+                                            onClick = {
+                                                attachMenuExpanded = false
+                                                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                                                    PackageManager.PERMISSION_GRANTED
+                                                if (granted) showCameraDialog = true
+                                                else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("从相册选择") },
+                                            leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = null) },
+                                            onClick = {
+                                                attachMenuExpanded = false
+                                                photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                            }
+                                        )
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 4.dp, vertical = 9.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (draftText.isEmpty()) {
+                                        Text(
+                                            if (speechState.isRecording) "正在聆听，请直接说话…" else "输入消息或点麦克风口述…",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = draftText,
+                                        onValueChange = { draftText = it },
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        cursorBrush = SolidColor(activeAccent),
+                                        maxLines = 4,
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                        keyboardActions = KeyboardActions(onSend = { attemptSend() }),
+                                        modifier = Modifier.fillMaxWidth()
                                     )
+                                }
+
+                                IconButton(
+                                    enabled = !convState.isSending,
+                                    onClick = { toggleVoiceInput() },
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Icon(
+                                        if (speechState.isRecording) Icons.Rounded.StopCircle else Icons.Rounded.Mic,
+                                        contentDescription = if (speechState.isRecording) "停止语音输入" else "开始语音输入",
+                                        tint = if (speechState.isRecording) NornirColors.Coral else activeAccent,
+                                        modifier = Modifier.size(if (speechState.isRecording) 26.dp else 22.dp)
+                                    )
+                                }
+
+                                val canSend = !convState.isSending && (draftText.trim().isNotEmpty() || attachedImageBytes != null)
+                                IconButton(
+                                    onClick = { attemptSend() },
+                                    enabled = canSend,
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(if (canSend) activeFilledAccent else MaterialTheme.colorScheme.surfaceVariant)
+                                ) {
+                                    if (convState.isSending) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                                    } else {
+                                        Icon(
+                                            Icons.Rounded.ArrowUpward,
+                                            contentDescription = "发送",
+                                            tint = if (canSend) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -624,6 +720,16 @@ fun AIAssistantSheet(
                 }
             }
         }
+    }
+
+    if (showCameraDialog) {
+        MealCameraDialog(
+            onCaptured = { uri ->
+                showCameraDialog = false
+                attachUri(uri)
+            },
+            onDismiss = { showCameraDialog = false }
+        )
     }
 
     if (showConsentDialog) {
@@ -713,8 +819,13 @@ private fun AssistantMessageBlock(
                     }
                 }
                 if (message.text.isNotEmpty()) {
+                    val userBubbleColor = when (activeAccent) {
+                        NornirColors.TrainAccent -> NornirColors.TrainFilledAccent
+                        NornirColors.MealsAccent -> NornirColors.MealsFilledAccent
+                        else -> NornirColors.SpendFilledAccent
+                    }
                     Surface(
-                        color = if (activeAccent == NornirColors.TrainAccent) NornirColors.TrainFilledAccent else activeAccent,
+                        color = userBubbleColor,
                         shape = RoundedCornerShape(18.dp),
                         modifier = Modifier.widthIn(max = 300.dp)
                     ) {
@@ -746,11 +857,13 @@ private fun AssistantMessageBlock(
                 }
             } else if (message.text.isNotEmpty()) {
                 Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp)) {
-                    Text(
-                        message.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
-                    )
+                    SelectionContainer {
+                        Text(
+                            message.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
+                        )
+                    }
                 }
             }
             message.actionCards.forEach { card ->

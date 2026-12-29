@@ -115,6 +115,9 @@ interface MealDao {
     @Query("SELECT * FROM meal_records WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): MealRecordEntity?
 
+    @Query("SELECT * FROM meal_records WHERE barcode = :barcode AND barcode != '' ORDER BY occurredAt DESC LIMIT 1")
+    suspend fun findLatestByBarcode(barcode: String): MealRecordEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMeal(meal: MealRecordEntity)
 

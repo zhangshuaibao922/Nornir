@@ -34,6 +34,16 @@ struct AIChatToolCall: Codable, Hashable, Sendable, Identifiable {
     let id: String
     let name: String
     let argumentsJSON: String
+    /// Raw wire dictionary serialized as JSON bytes so vendor-specific fields
+    /// (e.g. Gemini `extra_content.google.thought_signature`) survive tool-call round-trips verbatim.
+    let rawObjectData: Data?
+
+    init(id: String, name: String, argumentsJSON: String, rawObjectData: Data? = nil) {
+        self.id = id
+        self.name = name
+        self.argumentsJSON = argumentsJSON
+        self.rawObjectData = rawObjectData
+    }
 }
 
 struct AIChatCompletionResult: Sendable {
@@ -42,19 +52,22 @@ struct AIChatCompletionResult: Sendable {
     let finishReason: String?
     let reasoningContent: String
     let refusal: String
+    let extraContentData: Data?
 
     init(
         content: String,
         toolCalls: [AIChatToolCall],
         finishReason: String?,
         reasoningContent: String = "",
-        refusal: String = ""
+        refusal: String = "",
+        extraContentData: Data? = nil
     ) {
         self.content = content
         self.toolCalls = toolCalls
         self.finishReason = finishReason
         self.reasoningContent = reasoningContent
         self.refusal = refusal
+        self.extraContentData = extraContentData
     }
 }
 
@@ -268,6 +281,7 @@ enum AIVisionService {
 
         var userPrompt = """
         请识别照片中的全部食物与饮品，按常见中餐/西餐份量合理估算每一项的克重、热量（千卡 kcal）及三大营养素（蛋白质、碳水、脂肪，单位克）。
+        若照片中拍到了包装食品/饮品的品牌规格或「营养成分表」（能量单位多为千焦 kJ），请优先按包装实际标注与净含量精准换算（1 kcal ≈ 4.184 kJ），不要脱离标签随意估算。
         直接输出一个紧凑的纯 JSON 对象，不要 markdown 代码块或额外解释，字段格式：
         {
           "title": "简短餐食总称（如：红烧牛肉面）",
@@ -340,6 +354,19 @@ enum AIVisionService {
             }
             throw error
         }
+    }
+
+    static func analyzeNutritionLabelPhoto(
+        imageData: Data,
+        barcode: String = "",
+        config: AIConfigurationSnapshot
+    ) async throws -> MealAnalysisResult {
+        var hint = "这是一张包装食品/饮品的营养成分表或包装照片。"
+        if !barcode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            hint += "商品条码：\(barcode)。"
+        }
+        hint += "请严格读取包装印刷的「营养成分表」与「净含量」：能量为千焦(kJ)时必须按 1 kcal = 4.184 kJ 换算为千卡；若看到净含量请换算为整瓶/整袋总量并在 confidenceNote 写明换算公式；未检出或标注 0 的项目必须输出 0，严禁凭空编造数值。"
+        return try await analyzeMealPhoto(imageData: imageData, extraHint: hint, config: config)
     }
 
     static func analyzeBodyFatPhoto(
@@ -745,17 +772,39 @@ enum AIVisionService {
                     } else {
                         argsString = "{}"
                     }
-                    parsedToolCalls.append(AIChatToolCall(id: callID, name: name, argumentsJSON: argsString))
+                    var normalizedCall = call
+                    normalizedCall["id"] = callID
+                    normalizedCall["type"] = (call["type"] as? String) ?? "function"
+                    var normalizedFn = fn
+                    normalizedFn["name"] = name
+                    normalizedFn["arguments"] = argsString
+                    normalizedCall["function"] = normalizedFn
+                    let rawData = try? JSONSerialization.data(withJSONObject: normalizedCall)
+                    parsedToolCalls.append(
+                        AIChatToolCall(
+                            id: callID,
+                            name: name,
+                            argumentsJSON: argsString,
+                            rawObjectData: rawData
+                        )
+                    )
                 }
             }
         }
+
+        let extraContentData: Data? = {
+            guard let extra = message["extra_content"],
+                  JSONSerialization.isValidJSONObject(extra) else { return nil }
+            return try? JSONSerialization.data(withJSONObject: extra)
+        }()
 
         return AIChatCompletionResult(
             content: contentText,
             toolCalls: parsedToolCalls,
             finishReason: finishReason,
             reasoningContent: reasoningContent,
-            refusal: refusal
+            refusal: refusal,
+            extraContentData: extraContentData
         )
     }
 
