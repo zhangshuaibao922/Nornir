@@ -110,6 +110,16 @@ struct BodyMetricsSectionView: View {
         chartMetric == .weight ? NornirTheme.trainAccent : NornirTheme.categoryColor(for: "sky")
     }
 
+    private var chartFilledAccent: Color {
+        chartMetric == .weight ? NornirTheme.trainFilledAccent : Color(red: 0.10, green: 0.46, blue: 0.78)
+    }
+
+    private var targetDateWeightPrompt: String {
+        Calendar.current.isDateInToday(selectedDate)
+            ? "点击记今日体重"
+            : "点击记 \(DayKeyFormatter.shortDateTitle(for: selectedDate)) 体重"
+    }
+
     private var yDomain: ClosedRange<Double> {
         var values = visibleTrendPoints.flatMap { [$0.value, $0.movingAverage] }
         if chartMetric == .weight && config.targetWeightKg > 0 {
@@ -125,9 +135,13 @@ struct BodyMetricsSectionView: View {
 
     var body: some View {
         VStack(spacing: NornirTheme.spacingMD) {
-            heroMetricsCard
-            trendChartCard
-            historySection
+            if allRecords.isEmpty {
+                firstBodyRecordCard
+            } else {
+                heroMetricsCard
+                trendChartCard
+                historySection
+            }
         }
         .sheet(isPresented: $showLogWeightSheet) {
             LogWeightSheet(
@@ -151,6 +165,74 @@ struct BodyMetricsSectionView: View {
         .sensoryFeedback(.impact(flexibility: .soft), trigger: hapticTick)
     }
 
+    // MARK: - First-Time Single Calm Card (Zero Records)
+
+    private var firstBodyRecordCard: some View {
+        NornirCard {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center) {
+                    Text("身体记录")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+
+                    Spacer()
+
+                    weightUnitTogglePill
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("从第一次称重开始")
+                        .font(.title2.weight(.bold))
+                    Text("记录体重与体脂变化，自动生成 7 日平滑趋势线。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+
+                Button {
+                    hapticTick += 1
+                    showLogWeightSheet = true
+                } label: {
+                    Label("记体重", systemImage: "plus")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 24)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .buttonBorderShape(.capsule)
+                .tint(NornirTheme.trainFilledAccent)
+
+                Button {
+                    hapticTick += 1
+                    showBodyFatSheet = true
+                } label: {
+                    Label("估体脂（AI 拍照 / 九宫格 / 围度）", systemImage: "camera.viewfinder")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(NornirTheme.trainAccent)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var weightUnitTogglePill: some View {
+        Button {
+            withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
+                config.bodyWeightUnit = config.bodyWeightUnit == "kg" ? "jin" : "kg"
+            }
+            hapticTick += 1
+        } label: {
+            Text(config.bodyWeightUnit == "jin" ? "单位：斤" : "单位：kg")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(NornirTheme.trainAccent)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(NornirTheme.trainAccent.opacity(0.12), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     // MARK: - Hero Metrics Summary
 
     private var heroMetricsCard: some View {
@@ -171,26 +253,12 @@ struct BodyMetricsSectionView: View {
         return NornirCard(padding: 16) {
             VStack(spacing: 14) {
                 HStack(alignment: .center) {
-                    Label("身体概览", systemImage: "figure.stand")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                    Text("身体概览")
+                        .font(.headline)
 
                     Spacer()
 
-                    Button {
-                        withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
-                            config.bodyWeightUnit = config.bodyWeightUnit == "kg" ? "jin" : "kg"
-                        }
-                        hapticTick += 1
-                    } label: {
-                        Text(config.bodyWeightUnit == "jin" ? "单位：斤" : "单位：kg")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(NornirTheme.trainAccent)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(NornirTheme.trainAccent.opacity(0.12), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
+                    weightUnitTogglePill
                 }
 
                 HStack(spacing: 12) {
@@ -206,7 +274,7 @@ struct BodyMetricsSectionView: View {
                             HStack(alignment: .lastTextBaseline, spacing: 3) {
                                 if let latestW {
                                     Text(String(format: "%.1f", latestW.displayWeight(unit: config.bodyWeightUnit)))
-                                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                                        .font(.system(size: 28, weight: .bold, design: .rounded))
                                         .foregroundStyle(.primary)
                                         .monospacedDigit()
                                     Text(weightUnitSuffix)
@@ -227,7 +295,7 @@ struct BodyMetricsSectionView: View {
                                     .foregroundStyle(deltaColor)
                                     .monospacedDigit()
                             } else {
-                                Text("点击记今日体重")
+                                Text(targetDateWeightPrompt)
                                     .font(.caption2)
                                     .foregroundStyle(NornirTheme.trainAccent)
                             }
@@ -250,16 +318,16 @@ struct BodyMetricsSectionView: View {
                             HStack(alignment: .lastTextBaseline, spacing: 3) {
                                 if let latestBF {
                                     Text(String(format: "%.1f", latestBF.bodyFatPercent))
-                                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                                        .font(.system(size: 28, weight: .bold, design: .rounded))
                                         .foregroundStyle(.primary)
                                         .monospacedDigit()
                                     Text("%")
                                         .font(.caption.weight(.medium))
                                         .foregroundStyle(.secondary)
                                 } else {
-                                    Text("去测体脂")
+                                    Text("未记录")
                                         .font(.title3.weight(.bold))
-                                        .foregroundStyle(NornirTheme.categoryColor(for: "sky"))
+                                        .foregroundStyle(.tertiary)
                                 }
                             }
 
@@ -270,7 +338,7 @@ struct BodyMetricsSectionView: View {
                                     .foregroundStyle(tierColor)
                                     .lineLimit(1)
                             } else {
-                                Text("拍照 AI / 九宫格对照")
+                                Text("拍照 / 九宫格对照")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
@@ -326,18 +394,48 @@ struct BodyMetricsSectionView: View {
                         }
                     }
                 }
+
+                // In-card grounded actions (eliminates floating glass pills over TabBar)
+                VStack(spacing: 8) {
+                    Button {
+                        hapticTick += 1
+                        showLogWeightSheet = true
+                    } label: {
+                        Label("记体重", systemImage: "plus")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 24)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .buttonBorderShape(.capsule)
+                    .tint(NornirTheme.trainFilledAccent)
+
+                    Button {
+                        hapticTick += 1
+                        showBodyFatSheet = true
+                    } label: {
+                        Label("估体脂", systemImage: "camera.viewfinder")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(NornirTheme.trainAccent)
+                            .frame(maxWidth: .infinity, minHeight: 34)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
     }
 
-    // MARK: - Interactive Swift Charts Line Chart
+    // MARK: - Interactive Swift Charts Line Chart (2-Row Zero-Wrap Filter Controls)
 
     private var trendChartCard: some View {
         let points = visibleTrendPoints
+        let hasAnyForMetric = !allTrendPoints.isEmpty
         let unitLabel = chartMetric == .weight ? weightUnitSuffix : "%"
 
         return NornirCard(padding: 16) {
             VStack(alignment: .leading, spacing: 12) {
+                // Row 1: Metric Segmented Picker + 7-day Moving Average toggle
                 HStack(spacing: 10) {
                     Picker("指标", selection: $chartMetric) {
                         ForEach(BodyChartMetric.allCases) { metric in
@@ -349,77 +447,6 @@ struct BodyMetricsSectionView: View {
 
                     Spacer()
 
-                    HStack(spacing: 4) {
-                        ForEach(BodyChartRange.allCases) { range in
-                            let active = chartRange == range
-                            Button(range.rawValue) {
-                                withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
-                                    chartRange = range
-                                    selectedChartDate = nil
-                                }
-                                hapticTick += 1
-                            }
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .foregroundStyle(active ? .white : .secondary)
-                            .background(
-                                active ? chartAccent : Color(.tertiarySystemGroupedBackground),
-                                in: Capsule()
-                            )
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-
-                // Interactive readout bar (shows hovered point or range delta summary)
-                HStack(alignment: .firstTextBaseline) {
-                    if let hovered = selectedTrendPoint {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(hovered.dayKey)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                            HStack(spacing: 8) {
-                                Text(String(format: "%.1f %@", hovered.value, unitLabel))
-                                    .font(.headline.weight(.bold))
-                                    .foregroundStyle(chartAccent)
-                                    .monospacedDigit()
-                                if showMovingAverage {
-                                    Text(String(format: "7日均线 %.1f%@", hovered.movingAverage, unitLabel))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .monospacedDigit()
-                                }
-                            }
-                        }
-                    } else if let first = points.first, let last = points.last {
-                        let diff = last.value - first.value
-                        let sign = diff > 0 ? "+" : ""
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(chartRange.rawValue)变化（共 \(points.count) 次记录）")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                            HStack(spacing: 8) {
-                                Text(String(format: "%@%.1f %@", sign, diff, unitLabel))
-                                    .font(.headline.weight(.bold))
-                                    .foregroundStyle(diff <= 0 ? NornirTheme.trainAccent : .orange)
-                                    .monospacedDigit()
-                                Text(String(format: "均值 %.1f%@", last.movingAverage, unitLabel))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                            }
-                        }
-                    } else {
-                        Text("记录至少 1 次后展示折线趋势")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Spacer()
-
                     if points.count >= 2 {
                         Button {
                             withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
@@ -427,48 +454,143 @@ struct BodyMetricsSectionView: View {
                             }
                             hapticTick += 1
                         } label: {
-                            HStack(spacing: 4) {
+                            HStack(spacing: 5) {
                                 Circle()
                                     .fill(showMovingAverage ? Color.orange : Color.secondary.opacity(0.4))
                                     .frame(width: 6, height: 6)
                                 Text("7日均线")
-                                    .font(.caption2.weight(.medium))
+                                    .font(.caption.weight(.medium))
                                     .foregroundStyle(showMovingAverage ? .primary : .secondary)
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
                             .background(Color(.tertiarySystemGroupedBackground), in: Capsule())
                         }
                         .buttonStyle(.plain)
                     }
                 }
 
-                if points.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: chartMetric == .weight ? "chart.xyaxis.line" : "camera.viewfinder")
-                            .font(.title2)
-                            .foregroundStyle(chartAccent)
-                            .frame(width: 46, height: 46)
-                            .background(chartAccent.opacity(0.12), in: Circle())
-                        Text(chartMetric == .weight ? "还没有体重趋势数据" : "还没有体脂率趋势数据")
-                            .font(.subheadline.weight(.semibold))
-                        Text(chartMetric == .weight ? "每天晨起空腹称一次，7日均线帮你过滤喝水波动。" : "拍照 AI 估脂或通过九宫格对照图即可快速记录体脂。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                        Button(chartMetric == .weight ? "记录第一笔体重" : "开始估算体脂") {
-                            if chartMetric == .weight {
-                                showLogWeightSheet = true
-                            } else {
-                                showBodyFatSheet = true
+                // Row 2: 4 equal-width single-line range chips (NEVER wraps "30天"!)
+                HStack(spacing: 8) {
+                    ForEach(BodyChartRange.allCases) { range in
+                        let active = chartRange == range
+                        Button {
+                            withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
+                                chartRange = range
+                                selectedChartDate = nil
+                            }
+                            hapticTick += 1
+                        } label: {
+                            Text(range.rawValue)
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .frame(maxWidth: .infinity, minHeight: 32)
+                                .foregroundStyle(active ? .white : .secondary)
+                                .background(
+                                    active ? chartFilledAccent : Color(.tertiarySystemGroupedBackground),
+                                    in: Capsule()
+                                )
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                // Interactive readout bar
+                if points.count >= 2 || selectedTrendPoint != nil {
+                    HStack(alignment: .firstTextBaseline) {
+                        if let hovered = selectedTrendPoint {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(hovered.dayKey)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                                HStack(spacing: 8) {
+                                    Text(String(format: "%.1f %@", hovered.value, unitLabel))
+                                        .font(.headline.weight(.bold))
+                                        .foregroundStyle(chartAccent)
+                                        .monospacedDigit()
+                                    if showMovingAverage && points.count >= 2 {
+                                        Text(String(format: "7日均线 %.1f%@", hovered.movingAverage, unitLabel))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .monospacedDigit()
+                                    }
+                                }
+                            }
+                        } else if let first = points.first, let last = points.last {
+                            let diff = last.value - first.value
+                            let sign = diff > 0 ? "+" : ""
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(chartRange.rawValue)变化（共 \(points.count) 次）")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                                HStack(spacing: 8) {
+                                    Text(String(format: "%@%.1f %@", sign, diff, unitLabel))
+                                        .font(.headline.weight(.bold))
+                                        .foregroundStyle(diff <= 0 ? NornirTheme.trainAccent : .orange)
+                                        .monospacedDigit()
+                                    Text(String(format: "均值 %.1f%@", last.movingAverage, unitLabel))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                }
                             }
                         }
-                        .buttonStyle(.glassProminent)
-                        .tint(chartAccent)
-                        .controlSize(.small)
+                        Spacer()
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 18)
+                } else if let only = points.first {
+                    HStack(spacing: 8) {
+                        Text(only.dayKey)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                        Text(String(format: "%.1f %@", only.value, unitLabel))
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(chartAccent)
+                            .monospacedDigit()
+                        Spacer()
+                    }
+                }
+
+                if points.isEmpty {
+                    HStack(spacing: 10) {
+                        Text(
+                            hasAnyForMetric
+                                ? "此时间段暂无\(chartMetric.rawValue)记录"
+                                : (chartMetric == .weight ? "尚未记录体重" : "尚未记录体脂率")
+                        )
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+
+                        Spacer()
+
+                        if hasAnyForMetric && chartRange != .all {
+                            Button("查看全部") {
+                                withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
+                                    chartRange = .all
+                                }
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(chartAccent)
+                            .buttonStyle(.plain)
+                        } else {
+                            Button(chartMetric == .weight ? "去记录" : "去估算") {
+                                if chartMetric == .weight {
+                                    showLogWeightSheet = true
+                                } else {
+                                    showBodyFatSheet = true
+                                }
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(chartAccent)
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 10)
                 } else {
                     Chart {
                         // Target weight dashed reference line

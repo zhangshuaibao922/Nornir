@@ -53,7 +53,7 @@ final class HealthKitSyncService {
 
     func requestAuthorizationWithDetail() async -> HealthKitAuthorizationResult {
         guard isAvailable else {
-            NornirLogStore.shared.warn(.sync, "HealthKit 不可用（设备不支持）")
+            NornirLogStore.shared.warn(.app, "HealthKit 不可用（设备不支持）")
             return .unavailable
         }
 
@@ -63,7 +63,7 @@ final class HealthKitSyncService {
         } catch {
             let nsErr = error as NSError
             let desc = error.localizedDescription
-            NornirLogStore.shared.error(.sync, "HealthKit 授权异常 domain=\(nsErr.domain) code=\(nsErr.code) msg=\(desc)")
+            NornirLogStore.shared.error(.app, "HealthKit 授权异常 domain=\(nsErr.domain) code=\(nsErr.code) msg=\(desc)")
             if desc.localizedCaseInsensitiveContains("entitlement")
                 || nsErr.code == HKError.Code.errorInvalidArgument.rawValue
                 || nsErr.code == 4 {
@@ -74,11 +74,11 @@ final class HealthKitSyncService {
 
         // Apple HealthKit returns normally even when the user taps "Don't Allow"; verify real write status.
         if types.contains(where: { store.authorizationStatus(for: $0) == .sharingAuthorized }) {
-            NornirLogStore.shared.info(.sync, "HealthKit 写入权限已授权")
+            NornirLogStore.shared.info(.app, "HealthKit 写入权限已授权")
             return .authorized
         }
 
-        NornirLogStore.shared.warn(.sync, "HealthKit 弹窗完成后未获得写入权限（用户拒绝或系统设置关闭）")
+        NornirLogStore.shared.warn(.app, "HealthKit 弹窗完成后未获得写入权限（用户拒绝或系统设置关闭）")
         return .deniedInHealthApp
     }
 
@@ -130,10 +130,10 @@ final class HealthKitSyncService {
 
         do {
             try await store.save(samples)
-            NornirLogStore.shared.info(.sync, "已写入 Apple 健康餐食 \(meal.title) (\(Int(meal.effectiveCalories)) kcal)")
+            NornirLogStore.shared.info(.app, "已写入 Apple 健康餐食 \(meal.title) (\(Int(meal.effectiveCalories)) kcal)")
             return true
         } catch {
-            NornirLogStore.shared.error(.sync, "写入 Apple 健康餐食失败：\(error.localizedDescription)")
+            NornirLogStore.shared.error(.app, "写入 Apple 健康餐食失败：\(error.localizedDescription)")
             return false
         }
     }
@@ -176,10 +176,10 @@ final class HealthKitSyncService {
 
         do {
             try await store.save(samples)
-            NornirLogStore.shared.info(.sync, "已写入 Apple 健康身体数据 weight=\(record.weightKg) bf=\(record.bodyFatPercent)")
+            NornirLogStore.shared.info(.app, "已写入 Apple 健康身体数据 weight=\(record.weightKg) bf=\(record.bodyFatPercent)")
             return true
         } catch {
-            NornirLogStore.shared.error(.sync, "写入 Apple 健康身体数据失败：\(error.localizedDescription)")
+            NornirLogStore.shared.error(.app, "写入 Apple 健康身体数据失败：\(error.localizedDescription)")
             return false
         }
     }

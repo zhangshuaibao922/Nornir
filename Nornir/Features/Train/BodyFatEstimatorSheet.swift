@@ -662,7 +662,10 @@ struct BodyFatEstimatorSheet: View {
             Button {
                 saveBodyFatRecord(method: method, percent: adjustedPercent, tier: tier, observations: observationText)
             } label: {
-                Label("保存到今日身体记录", systemImage: "checkmark.circle.fill")
+                let saveTitle = Calendar.current.isDateInToday(targetDate)
+                    ? "保存到今日身体记录"
+                    : "保存到 \(DayKeyFormatter.shortDateTitle(for: targetDate)) 身体记录"
+                Label(saveTitle, systemImage: "checkmark.circle.fill")
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)

@@ -17,19 +17,33 @@ enum NornirTheme {
         light: (0.08, 0.45, 0.34), // #147357 — 5.7:1 on white, 4.5:1 on light glass
         dark:  (0.18, 0.74, 0.57)  // luminous Nordic emerald on dark surfaces
     )
-    /// WCAG AA accessible green fill for white-text primary buttons and selected date circles.
+    /// WCAG AA accessible fills (>= 4.5:1) for white-text primary buttons, active chips, and selected date circles.
     static let trainFilledAccent = adaptive(
-        light: (0.08, 0.45, 0.34),
-        dark:  (0.11, 0.54, 0.41)
+        light: (0.08, 0.45, 0.34),  // #147357 — 5.7:1 with white
+        dark:  (0.102, 0.518, 0.373) // #1A845F — 4.6:1 with white
     )
     static let mealsAccent = adaptive(
         light: (0.67, 0.30, 0.02), // #AB4C05 — 5.5:1 on white, 4.5:1 on tinted glass
         dark:  (0.95, 0.60, 0.24)  // warm amber glow on dark surfaces
     )
+    static let mealsFilledAccent = adaptive(
+        light: (0.67, 0.30, 0.02),   // #AB4C05 — 5.5:1 with white
+        dark:  (0.722, 0.322, 0.039) // #B8520A — 4.9:1 with white
+    )
     static let spendAccent = adaptive(
         light: (0.22, 0.33, 0.76), // #3854C2 — 6.6:1 on white, 4.7:1 on tinted glass
         dark:  (0.42, 0.54, 0.96)  // bright slate indigo on dark surfaces
     )
+    static let spendFilledAccent = adaptive(
+        light: (0.22, 0.33, 0.76),   // #3854C2 — 6.6:1 with white
+        dark:  (0.322, 0.420, 0.851) // #526BD9 — 4.6:1 with white
+    )
+    /// Higher-contrast secondary label for key metric captions (#6E6E73 in Light = 5.07:1 on white).
+    static let secondaryLabel = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor.secondaryLabel
+            : UIColor(red: 0.431, green: 0.431, blue: 0.451, alpha: 1.0)
+    })
 
     // Macro tints
     static let proteinColor = Color.teal

@@ -171,6 +171,7 @@ fun SettingsSheet(
     var showAutomationGuide by remember { mutableStateOf(false) }
     var logStats by remember { mutableStateOf(NornirLogStore.storageStats()) }
     var calendarAuthNote by remember { mutableStateOf<String?>(null) }
+    var isSyncingCalendar by remember { mutableStateOf(false) }
     var healthAuthNote by remember { mutableStateOf<String?>(null) }
     var notifPermissionGranted by remember {
         mutableStateOf(
@@ -184,16 +185,31 @@ fun SettingsSheet(
         config.autoNotificationBookkeeping && PaymentNotificationListener.isNotificationAccessEnabled(context)
     }
 
+    fun runCalendarBackfill() {
+        if (isSyncingCalendar) return
+        isSyncingCalendar = true
+        scope.launch {
+            try {
+                val logs = app.database.workoutDao().getAllLogs()
+                val sessions = app.database.workoutDao().getAllSessions()
+                val result = app.calendarSyncManager.syncAllWorkoutDays(logs, sessions)
+                calendarAuthNote = result.statusText
+            } finally {
+                isSyncingCalendar = false
+            }
+        }
+    }
+
     val calendarPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
         val granted = result[Manifest.permission.READ_CALENDAR] == true &&
             result[Manifest.permission.WRITE_CALENDAR] == true
         scope.launch { app.configStore.setSyncCalendar(granted) }
-        calendarAuthNote = if (granted) {
-            "已授权：训练记录将自动汇总写入「Nornir 健身记录」日历。"
+        if (granted) {
+            runCalendarBackfill()
         } else {
-            "未获得日历权限，请在系统设置 → 应用权限中开启日历访问。"
+            calendarAuthNote = "未获得日历权限，请在系统设置 → 应用权限中开启日历访问。"
         }
     }
 
@@ -279,6 +295,7 @@ fun SettingsSheet(
                     notificationListenerActive = notificationListenerActive,
                     notifPermissionGranted = notifPermissionGranted,
                     calendarAuthNote = calendarAuthNote,
+                    isSyncingCalendar = isSyncingCalendar,
                     healthAuthNote = healthAuthNote,
                     onNavigate = { dest ->
                         if (dest == SettingsDestination.DIAGNOSTICS) {
@@ -292,7 +309,7 @@ fun SettingsSheet(
                         if (enabled) {
                             if (app.calendarSyncManager.hasCalendarPermission()) {
                                 scope.launch { app.configStore.setSyncCalendar(true) }
-                                calendarAuthNote = "已开启：训练记录将自动汇总写入「Nornir 健身记录」日历。"
+                                runCalendarBackfill()
                             } else {
                                 calendarPermLauncher.launch(
                                     arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
@@ -303,6 +320,7 @@ fun SettingsSheet(
                             calendarAuthNote = null
                         }
                     },
+                    onSyncCalendarNow = { runCalendarBackfill() },
                     onToggleHealth = { enabled ->
                         if (enabled) {
                             scope.launch {
@@ -358,11 +376,13 @@ private fun SettingsHomeContent(
     notificationListenerActive: Boolean,
     notifPermissionGranted: Boolean,
     calendarAuthNote: String?,
+    isSyncingCalendar: Boolean,
     healthAuthNote: String?,
     onNavigate: (SettingsDestination) -> Unit,
     onOpenBodyProfile: () -> Unit,
     onOpenAutoBookkeeping: () -> Unit,
     onToggleCalendar: (Boolean) -> Unit,
+    onSyncCalendarNow: () -> Unit,
     onToggleHealth: (Boolean) -> Unit,
     onRequestNotificationPermission: () -> Unit
 ) {
@@ -479,6 +499,19 @@ private fun SettingsHomeContent(
                     checked = config.syncCalendar,
                     onCheckedChange = onToggleCalendar
                 )
+                if (config.syncCalendar) {
+                    TextButton(
+                        onClick = onSyncCalendarNow,
+                        enabled = !isSyncingCalendar,
+                        modifier = Modifier.padding(start = 52.dp, bottom = 4.dp)
+                    ) {
+                        Text(
+                            if (isSyncingCalendar) "正在同步已有训练记录…" else "立即同步已有训练到日历",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NornirColors.TrainAccent
+                        )
+                    }
+                }
                 if (healthAvailable) {
                     SettingsRowDivider()
                     SettingsToggleRow(

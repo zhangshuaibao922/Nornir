@@ -842,9 +842,13 @@ struct QuickAddExpenseSheet: View {
     @State private var merchant: String = ""
     @State private var category: ExpenseCategory = .dining
     @State private var isIncome: Bool = false
-    @State private var occurredAt: Date = Date()
+    @State private var occurredAt: Date
     @State private var note: String = ""
     @State private var parsedStatus: String? = nil
+
+    init(initialDate: Date = Date()) {
+        _occurredAt = State(initialValue: initialDate)
+    }
 
     var body: some View {
         NavigationStack {

@@ -115,6 +115,7 @@ private enum class BodyChartRange(val title: String, val days: Long?) {
 
 @Composable
 fun BodyMetricsSection(
+    selectedDate: LocalDate,
     allRecords: List<BodyMetricRecordEntity>,
     config: NornirConfig,
     onToggleWeightUnit: () -> Unit,
@@ -163,7 +164,77 @@ fun BodyMetricsSection(
     val chartAccent = if (chartMetric == BodyChartMetric.WEIGHT) NornirColors.TrainAccent else NornirColors.Sky
     val activePoint = selectedPointIdx?.let { visiblePoints.getOrNull(it) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    if (allRecords.isEmpty()) {
+        NornirCard(contentPadding = PaddingValues(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "身体记录",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Surface(
+                        color = NornirColors.TrainAccent.copy(alpha = 0.12f),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleWeightUnit()
+                            }
+                    ) {
+                        Text(
+                            text = if (isJin) "单位：斤" else "单位：kg",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = NornirColors.TrainAccent,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "从第一次称重开始",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "记录体重与体脂变化，自动生成 7 日平滑趋势线。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Button(
+                    onClick = onOpenLogWeight,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = NornirColors.TrainFilledAccent, contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth().height(50.dp)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("记体重", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                }
+
+                TextButton(
+                    onClick = onOpenBodyFatEstimator,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp), tint = NornirColors.TrainAccent)
+                    Spacer(Modifier.width(6.dp))
+                    Text("估体脂（AI 拍照 / 九宫格 / 围度）", color = NornirColors.TrainAccent, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+        return
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         // 1. Hero Summary Card
         NornirCard(contentPadding = PaddingValues(16.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -258,8 +329,13 @@ fun BodyMetricsSection(
                                 color = deltaColor
                             )
                         } else {
+                            val prompt = if (selectedDate == LocalDate.now()) {
+                                "点击记今日体重"
+                            } else {
+                                "点击记 ${DayKeyFormatter.shortDateTitle(selectedDate)} 体重"
+                            }
                             Text(
-                                text = "点击记今日体重",
+                                text = prompt,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = NornirColors.TrainAccent
                             )
@@ -365,12 +441,34 @@ fun BodyMetricsSection(
                         }
                     }
                 }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(
+                        onClick = onOpenLogWeight,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = NornirColors.TrainFilledAccent, contentColor = Color.White),
+                        modifier = Modifier.fillMaxWidth().height(50.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("记体重", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    }
+                    TextButton(
+                        onClick = onOpenBodyFatEstimator,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp), tint = NornirColors.TrainAccent)
+                        Spacer(Modifier.width(6.dp))
+                        Text("估体脂", color = NornirColors.TrainAccent, fontWeight = FontWeight.Medium)
+                    }
+                }
             }
         }
 
-        // 2. Interactive Line Chart Card
+        // 2. Interactive Line Chart Card (2-Row Zero-Wrap Controls)
         NornirCard(contentPadding = PaddingValues(16.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // Row 1: Metric Segmented Picker + 7-day Moving Average toggle
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -387,94 +485,11 @@ fun BodyMetricsSection(
                                 shape = SegmentedButtonDefaults.itemShape(idx, BodyChartMetric.entries.size),
                                 icon = {}
                             ) {
-                                Text(metric.title, style = MaterialTheme.typography.labelMedium)
+                                Text(metric.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                             }
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        BodyChartRange.entries.forEach { range ->
-                            val active = chartRange == range
-                            Surface(
-                                color = if (active) chartAccent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        chartRange = range
-                                        selectedPointIdx = null
-                                    }
-                            ) {
-                                Text(
-                                    text = range.title,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                val chartUnit = if (chartMetric == BodyChartMetric.WEIGHT) unitSuffix else "%"
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        if (activePoint != null) {
-                            Text(
-                                activePoint.dayKey,
-                                style = MaterialTheme.typography.labelSmall.tabular(),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = String.format(
-                                    Locale.US,
-                                    "%.1f %s" + if (showMovingAverage) " · 7日均线 %.1f%s" else "",
-                                    activePoint.value,
-                                    chartUnit,
-                                    activePoint.movingAverage,
-                                    chartUnit
-                                ),
-                                style = MaterialTheme.typography.titleSmall.tabular(),
-                                fontWeight = FontWeight.Bold,
-                                color = chartAccent
-                            )
-                        } else if (visiblePoints.isNotEmpty()) {
-                            val first = visiblePoints.first()
-                            val last = visiblePoints.last()
-                            val diff = last.value - first.value
-                            val sign = if (diff > 0) "+" else ""
-                            Text(
-                                "${chartRange.title}变化（共 ${visiblePoints.size} 次）",
-                                style = MaterialTheme.typography.labelSmall.tabular(),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = String.format(
-                                    Locale.US,
-                                    "%s%.1f %s · 均值 %.1f%s",
-                                    sign,
-                                    diff,
-                                    chartUnit,
-                                    last.movingAverage,
-                                    chartUnit
-                                ),
-                                style = MaterialTheme.typography.titleSmall.tabular(),
-                                fontWeight = FontWeight.Bold,
-                                color = if (diff <= 0) NornirColors.TrainAccent else NornirColors.Amber
-                            )
-                        } else {
-                            Text(
-                                "记录至少 1 次后展示趋势折线",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
                     if (visiblePoints.size >= 2) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
@@ -484,7 +499,7 @@ fun BodyMetricsSection(
                                 .clickable { showMovingAverage = !showMovingAverage }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -496,37 +511,136 @@ fun BodyMetricsSection(
                                             CircleShape
                                         )
                                 )
-                                Text("7日均线", style = MaterialTheme.typography.labelSmall)
+                                Text("7日均线", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
                             }
                         }
                     }
                 }
 
-                if (visiblePoints.isEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ShowChart,
-                            contentDescription = null,
-                            tint = chartAccent,
-                            modifier = Modifier.size(32.dp)
+                // Row 2: 4 equal-width single-line range pills (NEVER wraps "30天"!)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BodyChartRange.entries.forEach { range ->
+                        val active = chartRange == range
+                        Surface(
+                            color = if (active) chartAccent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .clickable {
+                                    chartRange = range
+                                    selectedPointIdx = null
+                                }
+                        ) {
+                            Text(
+                                text = range.title,
+                                style = MaterialTheme.typography.labelMedium.tabular(),
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                val chartUnit = if (chartMetric == BodyChartMetric.WEIGHT) unitSuffix else "%"
+                if (activePoint != null) {
+                    Column {
+                        Text(
+                            activePoint.dayKey,
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            if (chartMetric == BodyChartMetric.WEIGHT) "暂无体重折线数据" else "暂无体脂率折线数据",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
+                            text = String.format(
+                                Locale.US,
+                                "%.1f %s" + if (showMovingAverage && visiblePoints.size >= 2) " · 7日均线 %.1f%s" else "",
+                                activePoint.value,
+                                chartUnit,
+                                activePoint.movingAverage,
+                                chartUnit
+                            ),
+                            style = MaterialTheme.typography.titleSmall.tabular(),
+                            fontWeight = FontWeight.Bold,
+                            color = chartAccent
                         )
-                        Button(
-                            onClick = if (chartMetric == BodyChartMetric.WEIGHT) onOpenLogWeight else onOpenBodyFatEstimator,
-                            colors = ButtonDefaults.buttonColors(containerColor = chartAccent),
-                            shape = CircleShape
+                    }
+                } else if (visiblePoints.size >= 2) {
+                    val first = visiblePoints.first()
+                    val last = visiblePoints.last()
+                    val diff = last.value - first.value
+                    val sign = if (diff > 0) "+" else ""
+                    Column {
+                        Text(
+                            "${chartRange.title}变化（共 ${visiblePoints.size} 次）",
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "%s%.1f %s · 均值 %.1f%s",
+                                sign,
+                                diff,
+                                chartUnit,
+                                last.movingAverage,
+                                chartUnit
+                            ),
+                            style = MaterialTheme.typography.titleSmall.tabular(),
+                            fontWeight = FontWeight.Bold,
+                            color = if (diff <= 0) NornirColors.TrainAccent else NornirColors.Amber
+                        )
+                    }
+                } else if (visiblePoints.size == 1) {
+                    val only = visiblePoints.first()
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(only.dayKey, style = MaterialTheme.typography.labelSmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            String.format(Locale.US, "%.1f %s", only.value, chartUnit),
+                            style = MaterialTheme.typography.titleSmall.tabular(),
+                            fontWeight = FontWeight.Bold,
+                            color = chartAccent
+                        )
+                    }
+                }
+
+                if (visiblePoints.isEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (allPoints.isNotEmpty()) "此时间段暂无${chartMetric.title}记录"
+                            else if (chartMetric == BodyChartMetric.WEIGHT) "尚未记录体重" else "尚未记录体脂率",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                if (allPoints.isNotEmpty() && chartRange != BodyChartRange.ALL) {
+                                    chartRange = BodyChartRange.ALL
+                                } else if (chartMetric == BodyChartMetric.WEIGHT) {
+                                    onOpenLogWeight()
+                                } else {
+                                    onOpenBodyFatEstimator()
+                                }
+                            }
                         ) {
-                            Text(if (chartMetric == BodyChartMetric.WEIGHT) "记录第一笔体重" else "开始估算体脂")
+                            Text(
+                                if (allPoints.isNotEmpty() && chartRange != BodyChartRange.ALL) "查看全部"
+                                else if (chartMetric == BodyChartMetric.WEIGHT) "去记录" else "去估算",
+                                color = chartAccent,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 } else {

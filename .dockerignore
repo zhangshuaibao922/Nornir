@@ -1,0 +1,13 @@
+.git
+.github
+.agent
+Nornir
+NornirTests
+NornirWidgets
+Nornir.xcodeproj
+android
+docs
+*.md
+*.yml
+*.xcodeproj
+.DS_Store

@@ -6,7 +6,7 @@
 
 ## 一、如何免费装到自己的 iPhone 上试玩（3 步，不花一分钱）
 
-1. 双击打开工程文件：`/Users/cardo/code/Nornir/Nornir.xcodeproj`。
+1. 双击打开仓库根目录的工程文件：`Nornir.xcodeproj`。
 2. 在 Xcode 左侧点击最顶部的蓝色 **Nornir** 图标 → 选 **TARGETS → Nornir** → 点顶部 **Signing & Capabilities** 标签：
    - 勾选 **Automatically manage signing**；
    - **Team** 下拉框选你自己的 Apple ID（如果没有，先点 Xcode 左上角 `Xcode → Settings → Accounts` 登录你的普通 Apple ID，完全免费）；
@@ -18,7 +18,7 @@
 
 ## 二、AI 助手与拍照算卡路里：30 秒配置 Key
 
-1. 打开 Nornir，点右上角 **⋯ → 设置**。
+1. 打开 Nornir，点右上角 **⚙️ 设置**。
 2. 在 **AI 助手与智能识别（自带 Key）** 中选择：
    - **OpenAI**：默认已填好 `https://api.openai.com/v1` 和 `gpt-4.1-mini`，粘贴 API Key 即可同时支持 AI 助手（语音/文字/发图 + 全量工具读写）与拍照算卡路里。
    - **DeepSeek**：默认已填好 `https://api.deepseek.com/v1` 和 `deepseek-chat`（官方 API 为纯文本模型，如需拍照识图可在兼容网关下单独填写「识图专用模型」或切换支持视觉的服务商）。
@@ -29,7 +29,7 @@
 
 ## 三、零手动自动记账配置（配置一次，永久免打字）
 
-打开 Nornir →「账单」Tab → 点左上角 **⚡ 免手动配置**，里面有完整图文指引，也可以直接按下面 3 条操作：
+打开 Nornir →「账单」Tab → 点 **⚡ 自动记账** 工具卡，里面有完整图文指引，也可以直接按下面 3 条操作：
 
 ### 1. 微信 / 支付宝付款后「敲背两下」1 秒记账（最常用）
 1. 打开 iPhone 自带的 **快捷指令** App → 右上角 **+** 新建指令，改名「敲背记账」。
@@ -59,7 +59,7 @@
 
 1. 在 Xcode → **Signing & Capabilities** 点左上角 **+ Capability**，添加：
    - **iCloud** → 勾选 **CloudKit**（自动生成容器 `iCloud.你的BundleID`），同时把 `Nornir/Resources/Info.plist` 中的 **`NornirCloudKitEnabled`** 从 `NO` 改为 **`YES`**（个人账单/饮食/训练立即开启 iCloud 私有同步，同时解锁公共器械库！）
-   - **HealthKit**（如需启用 Apple 健康营养同步）
+   - **HealthKit**（工程已内置 `Nornir/Resources/Nornir.entitlements` 声明 `com.apple.developer.healthkit`，开启 Apple 开发者账号签名后重装即可解锁 Apple 健康餐食与身体数据同步；若此前拒绝过授权，可在 iPhone「健康 App → 右上角头像 → App → Nornir」重新开启写入开关）
 2. 打开苹果官方免费云端后台：**CloudKit Console**（`icloud.developer.apple.com`）→ 选择你的 Nornir 容器 → **Database → Public Database**。
 3. 新增任意一条类型为 **`NornirGymEquipment`** 的记录，填好字段：
    - `name`（字符串，如：`悍马机斜推胸`）

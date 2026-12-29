@@ -47,9 +47,12 @@ targets:
         ENABLE_PREVIEWS: YES
         INFOPLIST_KEY_CFBundleDisplayName: Nornir
     dependencies:
+      - target: NornirWidgets
+        embed: true
       - sdk: SwiftData.framework
       - sdk: CloudKit.framework
       - sdk: AppIntents.framework
+      - sdk: WidgetKit.framework
       - sdk: Vision.framework
       - sdk: VisionKit.framework
       - sdk: EventKit.framework
@@ -60,6 +63,34 @@ targets:
       - sdk: AVFoundation.framework
       - sdk: FoundationModels.framework
         weak: true
+
+  NornirWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: NornirWidgets
+        excludes:
+          - "**/*.md"
+          - "**/*.plist"
+          - "**/*.entitlements"
+      - path: Nornir/Shared
+        excludes:
+          - "**/*.md"
+    settings:
+      base:
+        DEVELOPMENT_TEAM: "CN34N2PKK8"
+        PRODUCT_BUNDLE_IDENTIFIER: com.nornir.app.widgets
+        PRODUCT_NAME: NornirWidgets
+        INFOPLIST_FILE: NornirWidgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: NornirWidgets/NornirWidgets.entitlements
+        SKIP_INSTALL: YES
+        SWIFT_EMIT_LOC_STRINGS: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: AppIntents.framework
 
   NornirTests:
     type: bundle.unit-test
@@ -81,6 +112,7 @@ schemes:
     build:
       targets:
         Nornir: all
+        NornirWidgets: all
         NornirTests: [test]
     run:
       config: Debug

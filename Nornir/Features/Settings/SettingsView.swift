@@ -7,6 +7,7 @@ import UserNotifications
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.modelContext) private var modelContext
 
     let initialDestination: SettingsDestination?
 
@@ -17,6 +18,7 @@ struct SettingsView: View {
     @State private var showBodyProfileSheet = false
     @State private var showAutomationGuide = false
     @State private var calendarAuthNote: String? = nil
+    @State private var isSyncingCalendar = false
     @State private var healthAuthNote: String? = nil
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
     @State private var logDiskUsedKB: Int = NornirLogStore.shared.storageStats().diskUsedKB
@@ -174,13 +176,7 @@ struct SettingsView: View {
                             set: { newValue in
                                 config.syncAppleCalendar = newValue
                                 if newValue {
-                                    Task {
-                                        let granted = await CalendarSyncService.shared.requestAccess()
-                                        calendarAuthNote = granted
-                                            ? "已授权：训练记录将自动汇总写入「Nornir 健身记录」日历。"
-                                            : "未获得日历权限，请在系统设置 → 隐私与安全性 → 日历中开启。"
-                                        if !granted { config.syncAppleCalendar = false }
-                                    }
+                                    syncAllWorkoutsToAppleCalendar(revertToggleOnAuthFailure: true)
                                 } else {
                                     calendarAuthNote = nil
                                 }
@@ -190,6 +186,29 @@ struct SettingsView: View {
                                 NornirSettingsIconBadge(systemName: "calendar", color: .red)
                                 Text("训练同步到 Apple 日历")
                             }
+                        }
+
+                        if config.syncAppleCalendar {
+                            Button {
+                                syncAllWorkoutsToAppleCalendar(revertToggleOnAuthFailure: false)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if isSyncingCalendar {
+                                        ProgressView()
+                                            .controlSize(.mini)
+                                    } else {
+                                        Image(systemName: "arrow.triangle.2.circlepath")
+                                            .font(.caption.weight(.semibold))
+                                    }
+                                    Text(isSyncingCalendar ? "正在同步已有训练记录…" : "立即同步已有训练到日历")
+                                        .font(.caption.weight(.medium))
+                                }
+                                .foregroundStyle(NornirTheme.trainAccent)
+                                .padding(.leading, 42)
+                                .padding(.top, 2)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isSyncingCalendar)
                         }
 
                         if let calendarAuthNote {
@@ -329,6 +348,22 @@ struct SettingsView: View {
                     didApplyInitialDestination = true
                     navPath = [target]
                 }
+            }
+        }
+    }
+
+    private func syncAllWorkoutsToAppleCalendar(revertToggleOnAuthFailure: Bool) {
+        guard !isSyncingCalendar else { return }
+        isSyncingCalendar = true
+        let logs = (try? modelContext.fetch(FetchDescriptor<WorkoutSetLog>())) ?? []
+        let sessions = (try? modelContext.fetch(FetchDescriptor<WorkoutSession>())) ?? []
+
+        Task {
+            defer { isSyncingCalendar = false }
+            let result = await CalendarSyncService.shared.syncAllWorkoutDays(logs: logs, sessions: sessions)
+            calendarAuthNote = result.statusText
+            if revertToggleOnAuthFailure && result.calendarName == nil {
+                config.syncAppleCalendar = false
             }
         }
     }

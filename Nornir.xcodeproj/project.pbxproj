@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		01FBF119659AF148B7583C22 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B69C3340C854A4C0C52584B4 /* Assets.xcassets */; };
+		0A704C5D14A46F942FC6C9FC /* NornirWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 59C6C824E7943FEFE75AB4D1 /* NornirWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		0C8766A3B057948586C2D202 /* NornirModelContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E33F71FBC99E6ED6BA9A0B65 /* NornirModelContainer.swift */; };
 		11EB2F78EFBCD8AAA254C630 /* NornirApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1762CF3BB97B75F7FBB83D3B /* NornirApp.swift */; };
 		1C99AD9594974DCB1F744446 /* EquipmentCatalogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3C31438D91150350B64CCD8 /* EquipmentCatalogView.swift */; };
@@ -16,6 +17,7 @@
 		311D9AAD0DA14396DAB89F1D /* ExpenseModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 436221C06954A954F5098B80 /* ExpenseModels.swift */; };
 		36B84122C7ABD7344907D122 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 6CB42D402CCFC243CEBB4827 /* PrivacyInfo.xcprivacy */; };
 		3A2D42711BD7B1E87B4FCDC8 /* SpendView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F50B43602295493A6445F8F3 /* SpendView.swift */; };
+		3CED8A0F2663B18ACDCCF486 /* MascotAssets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 6D63C3A6F132CB003B5BB76C /* MascotAssets.xcassets */; };
 		4436B145CB462E2A6C40BEFC /* BodyMetricModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76F4A7AD394A645B005E9AD1 /* BodyMetricModels.swift */; };
 		452F37067FC8CB7A4FC8A516 /* TrainHubSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEA6EF8F3ECB34D77843B7D3 /* TrainHubSheets.swift */; };
 		459C2D09DBE344FF4C22E69B /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95810D7EDA7BC98AA7B80D2F /* SettingsView.swift */; };
@@ -27,6 +29,7 @@
 		597579EF4C7F63C9E5EBE0DE /* MealModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B7986E921AB8E087C5BA9FE /* MealModels.swift */; };
 		5B1F7D811855C8A6AB359FC7 /* EquipmentCatalogService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24C00F131D344AEE671474D0 /* EquipmentCatalogService.swift */; };
 		5C356585766CD3886BA168FD /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAC8C08E232DD162DEB2E436 /* KeychainStore.swift */; };
+		64C85155EA2C90C90A9521C0 /* NornirWidgetIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AD547F2596347D8D83A6697 /* NornirWidgetIntents.swift */; };
 		6798A97066A04AFC90AD0F53 /* SpendSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 977574A8B309C8FD37A29B12 /* SpendSheets.swift */; };
 		68CECB7E4E62184D4AA5F3E0 /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4C77452B404F5211FCE49966 /* Vision.framework */; };
 		6A57FF66C0D4E8FAEE47BCE7 /* SpeechInputManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BAC88E1392C6653DBFA79AA /* SpeechInputManager.swift */; };
@@ -38,11 +41,13 @@
 		72540D3C10923AC1717DB7AE /* NornirBackTapScreenshot.shortcut in Resources */ = {isa = PBXBuildFile; fileRef = 9E4D05CCE9170B8F220ED241 /* NornirBackTapScreenshot.shortcut */; };
 		72D8148C8084787CA777D26D /* MuscleHeatmapAndProgressViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EE103E93C20E2B84A1DC6C8 /* MuscleHeatmapAndProgressViews.swift */; };
 		769C31937F3C7B8A845A1BED /* AIAssistantSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F9EA784314F9636295BBB5F /* AIAssistantSheet.swift */; };
+		7786C3D3E8C0A3865BC963A3 /* MascotAssets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 6D63C3A6F132CB003B5BB76C /* MascotAssets.xcassets */; };
 		789EBDE782BC4A95AA59727E /* ActiveWorkoutSessionSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA8D96E49F59B823EFC12794 /* ActiveWorkoutSessionSheet.swift */; };
 		7AD432C11DECC4D2B21B3071 /* NornirCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABA7E6A9BCB5C62B9B48B466 /* NornirCoreTests.swift */; };
 		7D66AB2CAEBCEA147B05F358 /* LogWorkoutSetSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3142896C1B964D55AB6B23C /* LogWorkoutSetSheet.swift */; };
 		89BDDC2934416E3A528E6D23 /* WorkoutTemplateModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36835A64CE02B25005399E7A /* WorkoutTemplateModels.swift */; };
 		9472831DA86E69F405CE120D /* UserNotifications.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CD5AB050E1787FA2B265E673 /* UserNotifications.framework */; };
+		9710FB409DB5DD64ACD53287 /* AppIntents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 10F28340AEA85D4AC4C09191 /* AppIntents.framework */; };
 		9744A9D83C2F9AA25040996D /* FoundationModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8E8BD637213766DB04A42149 /* FoundationModels.framework */; settings = {ATTRIBUTES = (Weak, ); }; };
 		9790001FFC7E2D8686D6AF4C /* CloudKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4758BE8E955A46B93FEAB7EC /* CloudKit.framework */; };
 		9809C78C2978BADA19991520 /* VisionKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 38F8B476C7291B684910F1ED /* VisionKit.framework */; };
@@ -52,15 +57,24 @@
 		A3E276A4AC96B449438A513E /* MealCaptureComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B06007E86479578E1850E75 /* MealCaptureComponents.swift */; };
 		A66BED9E769A38FD4B6268A8 /* GymEquipmentSeed.json in Resources */ = {isa = PBXBuildFile; fileRef = 90CB7351080D330C5518641D /* GymEquipmentSeed.json */; };
 		A9DF23D7053ED922FB3C91E4 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CA156E7EBFA3EEB9DD92542E /* AVFoundation.framework */; };
+		AA37F610829F2BA47238D6EC /* LittleNornGallerySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84B3E3E0C7BFF347E96F3374 /* LittleNornGallerySheet.swift */; };
 		AD8238859CCE8A6ECBC693CD /* AppIntents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 10F28340AEA85D4AC4C09191 /* AppIntents.framework */; };
+		B18CD5A511CAB3AAC009316C /* NornirWidgetIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AD547F2596347D8D83A6697 /* NornirWidgetIntents.swift */; };
 		B4D6E29FB521EE4A0A6BA089 /* MealsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4968ADB0D8007116DA90338 /* MealsView.swift */; };
+		B7005757D6BD130030052E76 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 27E5520A7C9D46B850AAB788 /* SwiftUI.framework */; };
 		C6A94F03480B58F4519D4739 /* SwiftData.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EAFE869DBFC1190A6D3094A0 /* SwiftData.framework */; };
+		CB9960B99248D4A74A7BBC8E /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 17D1A3D0BD42EBB5649AA617 /* WidgetKit.framework */; };
+		D9DE373A5794D0A73A62328D /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 17D1A3D0BD42EBB5649AA617 /* WidgetKit.framework */; };
+		DA4CE2BE4972C08F9228BC99 /* NornirWidgetBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DB7226B3625E2A8B3481DBE /* NornirWidgetBridge.swift */; };
 		DC1529FA45AC4757F32539E4 /* AIConfigStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD0D552EEA54280EE1D5C6E7 /* AIConfigStore.swift */; };
+		DD1DA0267E13D788D9A8E230 /* NornirWidgetBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DB7226B3625E2A8B3481DBE /* NornirWidgetBridge.swift */; };
 		DE6DA5985123D0C39A74B3C1 /* NornirLogStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20BE84CBFDDCA87B95C4D18F /* NornirLogStore.swift */; };
+		E0AC8FD3A991CED676E31F98 /* WidgetSyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25171E8E1BDABA99949DFEB1 /* WidgetSyncService.swift */; };
 		EF920A2B206717F30BF6AB14 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E8452DE53D2ACA0089E1761 /* NotificationService.swift */; };
 		F04EE82B6711FA9AA7372ADA /* NornirTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E13AF66CB19994409BD44882 /* NornirTheme.swift */; };
 		F4903962084D3A3E870ED3AA /* HealthKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 715440AC0BE44A6E606F387B /* HealthKit.framework */; };
 		F69D23F6A94AB2F27FA52FEA /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50B3401638BF33B2E00068A /* ContentView.swift */; };
+		F9AD5948FFB41407275E7CEB /* NornirDailyCompanionWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CB63AC64B4909157D524E1E /* NornirDailyCompanionWidget.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -71,16 +85,42 @@
 			remoteGlobalIDString = 432DF491710373FAB25C1973;
 			remoteInfo = Nornir;
 		};
+		78CEEF85C889354B0ACC7807 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F097EC61EF6861E78B3DED48 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 8878827115212929048D9C10;
+			remoteInfo = NornirWidgets;
+		};
 /* End PBXContainerItemProxy section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		429B398D993B076A914B3B56 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				0A704C5D14A46F942FC6C9FC /* NornirWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		0CB63AC64B4909157D524E1E /* NornirDailyCompanionWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NornirDailyCompanionWidget.swift; sourceTree = "<group>"; };
 		10F28340AEA85D4AC4C09191 /* AppIntents.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppIntents.framework; path = System/Library/Frameworks/AppIntents.framework; sourceTree = SDKROOT; };
 		1762CF3BB97B75F7FBB83D3B /* NornirApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NornirApp.swift; sourceTree = "<group>"; };
+		17D1A3D0BD42EBB5649AA617 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
 		1B9988859DFAD950F78A455B /* EventKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = EventKit.framework; path = System/Library/Frameworks/EventKit.framework; sourceTree = SDKROOT; };
 		1C41635A2CC44EC040D18AD9 /* WorkoutModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutModels.swift; sourceTree = "<group>"; };
 		20BE84CBFDDCA87B95C4D18F /* NornirLogStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NornirLogStore.swift; sourceTree = "<group>"; };
+		247E9B5032A4493B997E3FB8 /* Nornir.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Nornir.entitlements; sourceTree = "<group>"; };
 		24AAAC3C26AD578EBF911E65 /* Speech.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Speech.framework; path = System/Library/Frameworks/Speech.framework; sourceTree = SDKROOT; };
 		24C00F131D344AEE671474D0 /* EquipmentCatalogService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EquipmentCatalogService.swift; sourceTree = "<group>"; };
+		25171E8E1BDABA99949DFEB1 /* WidgetSyncService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSyncService.swift; sourceTree = "<group>"; };
+		27E5520A7C9D46B850AAB788 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 		2B6F4B6F4E8B0A031BCD56D9 /* TrainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainView.swift; sourceTree = "<group>"; };
 		36835A64CE02B25005399E7A /* WorkoutTemplateModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTemplateModels.swift; sourceTree = "<group>"; };
 		376BB65BD414BDF3369AE305 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -89,14 +129,19 @@
 		436221C06954A954F5098B80 /* ExpenseModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpenseModels.swift; sourceTree = "<group>"; };
 		4758BE8E955A46B93FEAB7EC /* CloudKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CloudKit.framework; path = System/Library/Frameworks/CloudKit.framework; sourceTree = SDKROOT; };
 		4C77452B404F5211FCE49966 /* Vision.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Vision.framework; path = System/Library/Frameworks/Vision.framework; sourceTree = SDKROOT; };
+		4DB7226B3625E2A8B3481DBE /* NornirWidgetBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NornirWidgetBridge.swift; sourceTree = "<group>"; };
 		4E8452DE53D2ACA0089E1761 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
+		59C6C824E7943FEFE75AB4D1 /* NornirWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = NornirWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		64283217DAE94A13CDAA2ECB /* ExpenseParserService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpenseParserService.swift; sourceTree = "<group>"; };
 		6CB42D402CCFC243CEBB4827 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		6D63C3A6F132CB003B5BB76C /* MascotAssets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = MascotAssets.xcassets; sourceTree = "<group>"; };
 		715440AC0BE44A6E606F387B /* HealthKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = HealthKit.framework; path = System/Library/Frameworks/HealthKit.framework; sourceTree = SDKROOT; };
 		74F7E533F68AAA21B2ED3076 /* Charts.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Charts.framework; path = System/Library/Frameworks/Charts.framework; sourceTree = SDKROOT; };
 		76F4A7AD394A645B005E9AD1 /* BodyMetricModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BodyMetricModels.swift; sourceTree = "<group>"; };
+		7AD547F2596347D8D83A6697 /* NornirWidgetIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NornirWidgetIntents.swift; sourceTree = "<group>"; };
 		7B06007E86479578E1850E75 /* MealCaptureComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MealCaptureComponents.swift; sourceTree = "<group>"; };
 		7F9EA784314F9636295BBB5F /* AIAssistantSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIAssistantSheet.swift; sourceTree = "<group>"; };
+		84B3E3E0C7BFF347E96F3374 /* LittleNornGallerySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LittleNornGallerySheet.swift; sourceTree = "<group>"; };
 		8B94D218378DA32A12D1C227 /* NornirBankSMSAuto.shortcut */ = {isa = PBXFileReference; path = NornirBankSMSAuto.shortcut; sourceTree = "<group>"; };
 		8E8BD637213766DB04A42149 /* FoundationModels.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = FoundationModels.framework; path = System/Library/Frameworks/FoundationModels.framework; sourceTree = SDKROOT; };
 		90CB7351080D330C5518641D /* GymEquipmentSeed.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = GymEquipmentSeed.json; sourceTree = "<group>"; };
@@ -134,6 +179,16 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		374F500242B272BBCF2507AE /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D9DE373A5794D0A73A62328D /* WidgetKit.framework in Frameworks */,
+				B7005757D6BD130030052E76 /* SwiftUI.framework in Frameworks */,
+				9710FB409DB5DD64ACD53287 /* AppIntents.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		7528D65640B2571F80CC79BF /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -141,6 +196,7 @@
 				C6A94F03480B58F4519D4739 /* SwiftData.framework in Frameworks */,
 				9790001FFC7E2D8686D6AF4C /* CloudKit.framework in Frameworks */,
 				AD8238859CCE8A6ECBC693CD /* AppIntents.framework in Frameworks */,
+				CB9960B99248D4A74A7BBC8E /* WidgetKit.framework in Frameworks */,
 				68CECB7E4E62184D4AA5F3E0 /* Vision.framework in Frameworks */,
 				9809C78C2978BADA19991520 /* VisionKit.framework in Frameworks */,
 				6D989F7B8992C1B454DBFDF9 /* EventKit.framework in Frameworks */,
@@ -168,9 +224,11 @@
 				715440AC0BE44A6E606F387B /* HealthKit.framework */,
 				24AAAC3C26AD578EBF911E65 /* Speech.framework */,
 				EAFE869DBFC1190A6D3094A0 /* SwiftData.framework */,
+				27E5520A7C9D46B850AAB788 /* SwiftUI.framework */,
 				CD5AB050E1787FA2B265E673 /* UserNotifications.framework */,
 				4C77452B404F5211FCE49966 /* Vision.framework */,
 				38F8B476C7291B684910F1ED /* VisionKit.framework */,
+				17D1A3D0BD42EBB5649AA617 /* WidgetKit.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -180,6 +238,7 @@
 			children = (
 				919CAD3A0B7D7C32BB1EE7B0 /* Nornir.app */,
 				CA631A4D90D2237B098F794A /* NornirTests.xctest */,
+				59C6C824E7943FEFE75AB4D1 /* NornirWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -219,6 +278,7 @@
 				B69C3340C854A4C0C52584B4 /* Assets.xcassets */,
 				90CB7351080D330C5518641D /* GymEquipmentSeed.json */,
 				376BB65BD414BDF3369AE305 /* Info.plist */,
+				247E9B5032A4493B997E3FB8 /* Nornir.entitlements */,
 				6CB42D402CCFC243CEBB4827 /* PrivacyInfo.xcprivacy */,
 				771FDCE70A3D3D72C99309B1 /* Shortcuts */,
 			);
@@ -231,6 +291,16 @@
 				E13AF66CB19994409BD44882 /* NornirTheme.swift */,
 			);
 			path = DesignSystem;
+			sourceTree = "<group>";
+		};
+		575B382D146B21BC272CB08B /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				6D63C3A6F132CB003B5BB76C /* MascotAssets.xcassets */,
+				4DB7226B3625E2A8B3481DBE /* NornirWidgetBridge.swift */,
+				7AD547F2596347D8D83A6697 /* NornirWidgetIntents.swift */,
+			);
+			path = Shared;
 			sourceTree = "<group>";
 		};
 		771FDCE70A3D3D72C99309B1 /* Shortcuts */ = {
@@ -252,6 +322,7 @@
 				E2EE716C8934E50C5E500257 /* Models */,
 				3D22308283ADCBE527851A1F /* Resources */,
 				E46BE596FD1821C542B225DE /* Services */,
+				575B382D146B21BC272CB08B /* Shared */,
 			);
 			path = Nornir;
 			sourceTree = "<group>";
@@ -278,6 +349,7 @@
 			children = (
 				7CD91647337A95D1B045BC25 /* Nornir */,
 				D5B08C18C04EBB255309F7CF /* NornirTests */,
+				C95048FCE72D08113FDB7EFD /* NornirWidgets */,
 				0404DAAF683F85DD9127D96B /* Frameworks */,
 				0972AE7936AD5FA9C35A7414 /* Products */,
 			);
@@ -290,6 +362,14 @@
 				F50B43602295493A6445F8F3 /* SpendView.swift */,
 			);
 			path = Spend;
+			sourceTree = "<group>";
+		};
+		C95048FCE72D08113FDB7EFD /* NornirWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				0CB63AC64B4909157D524E1E /* NornirDailyCompanionWidget.swift */,
+			);
+			path = NornirWidgets;
 			sourceTree = "<group>";
 		};
 		D5B08C18C04EBB255309F7CF /* NornirTests */ = {
@@ -327,6 +407,7 @@
 				E33F71FBC99E6ED6BA9A0B65 /* NornirModelContainer.swift */,
 				4E8452DE53D2ACA0089E1761 /* NotificationService.swift */,
 				9BAC88E1392C6653DBFA79AA /* SpeechInputManager.swift */,
+				25171E8E1BDABA99949DFEB1 /* WidgetSyncService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -347,6 +428,7 @@
 				D75C36CDCDC59B6CA9CF940B /* BodyFatEstimatorSheet.swift */,
 				A1A2907CE7A4EFF04DE18B9A /* BodyMetricsView.swift */,
 				A3C31438D91150350B64CCD8 /* EquipmentCatalogView.swift */,
+				84B3E3E0C7BFF347E96F3374 /* LittleNornGallerySheet.swift */,
 				F3142896C1B964D55AB6B23C /* LogWorkoutSetSheet.swift */,
 				3EE103E93C20E2B84A1DC6C8 /* MuscleHeatmapAndProgressViews.swift */,
 				BEA6EF8F3ECB34D77843B7D3 /* TrainHubSheets.swift */,
@@ -383,10 +465,12 @@
 				C8B67453B2EF12956BE801E4 /* Sources */,
 				9A20C7A1C86162EC2376699C /* Resources */,
 				7528D65640B2571F80CC79BF /* Frameworks */,
+				429B398D993B076A914B3B56 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				D6188D4723E5F3705F8E2E32 /* PBXTargetDependency */,
 			);
 			name = Nornir;
 			packageProductDependencies = (
@@ -394,6 +478,25 @@
 			productName = Nornir;
 			productReference = 919CAD3A0B7D7C32BB1EE7B0 /* Nornir.app */;
 			productType = "com.apple.product-type.application";
+		};
+		8878827115212929048D9C10 /* NornirWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A6D2E5571C029496DE7AC764 /* Build configuration list for PBXNativeTarget "NornirWidgets" */;
+			buildPhases = (
+				1B5725CD24DADBBC83A8C940 /* Sources */,
+				FD321D8B75BB767A1540DD7E /* Resources */,
+				374F500242B272BBCF2507AE /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = NornirWidgets;
+			packageProductDependencies = (
+			);
+			productName = NornirWidgets;
+			productReference = 59C6C824E7943FEFE75AB4D1 /* NornirWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -409,6 +512,10 @@
 						ProvisioningStyle = Automatic;
 					};
 					432DF491710373FAB25C1973 = {
+						DevelopmentTeam = CN34N2PKK8;
+						ProvisioningStyle = Automatic;
+					};
+					8878827115212929048D9C10 = {
 						DevelopmentTeam = CN34N2PKK8;
 						ProvisioningStyle = Automatic;
 					};
@@ -430,6 +537,7 @@
 			targets = (
 				432DF491710373FAB25C1973 /* Nornir */,
 				196096C731788600542984C1 /* NornirTests */,
+				8878827115212929048D9C10 /* NornirWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -441,15 +549,34 @@
 			files = (
 				01FBF119659AF148B7583C22 /* Assets.xcassets in Resources */,
 				A66BED9E769A38FD4B6268A8 /* GymEquipmentSeed.json in Resources */,
+				7786C3D3E8C0A3865BC963A3 /* MascotAssets.xcassets in Resources */,
 				72540D3C10923AC1717DB7AE /* NornirBackTapScreenshot.shortcut in Resources */,
 				569FC5284E78FD7EB6245153 /* NornirBankSMSAuto.shortcut in Resources */,
 				36B84122C7ABD7344907D122 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		FD321D8B75BB767A1540DD7E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3CED8A0F2663B18ACDCCF486 /* MascotAssets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		1B5725CD24DADBBC83A8C940 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F9AD5948FFB41407275E7CEB /* NornirDailyCompanionWidget.swift in Sources */,
+				DD1DA0267E13D788D9A8E230 /* NornirWidgetBridge.swift in Sources */,
+				64C85155EA2C90C90A9521C0 /* NornirWidgetIntents.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		C8B67453B2EF12956BE801E4 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -470,6 +597,7 @@
 				4B55539FC1AF15424EF41CAF /* ExpenseParserService.swift in Sources */,
 				4EA0B9AB8E00E26F77D23004 /* HealthKitSyncService.swift in Sources */,
 				5C356585766CD3886BA168FD /* KeychainStore.swift in Sources */,
+				AA37F610829F2BA47238D6EC /* LittleNornGallerySheet.swift in Sources */,
 				7D66AB2CAEBCEA147B05F358 /* LogWorkoutSetSheet.swift in Sources */,
 				A3E276A4AC96B449438A513E /* MealCaptureComponents.swift in Sources */,
 				597579EF4C7F63C9E5EBE0DE /* MealModels.swift in Sources */,
@@ -481,6 +609,8 @@
 				0C8766A3B057948586C2D202 /* NornirModelContainer.swift in Sources */,
 				6E5B3F804EC8D371E18D5C79 /* NornirShortcuts.swift in Sources */,
 				F04EE82B6711FA9AA7372ADA /* NornirTheme.swift in Sources */,
+				DA4CE2BE4972C08F9228BC99 /* NornirWidgetBridge.swift in Sources */,
+				B18CD5A511CAB3AAC009316C /* NornirWidgetIntents.swift in Sources */,
 				EF920A2B206717F30BF6AB14 /* NotificationService.swift in Sources */,
 				459C2D09DBE344FF4C22E69B /* SettingsView.swift in Sources */,
 				6A57FF66C0D4E8FAEE47BCE7 /* SpeechInputManager.swift in Sources */,
@@ -488,6 +618,7 @@
 				3A2D42711BD7B1E87B4FCDC8 /* SpendView.swift in Sources */,
 				452F37067FC8CB7A4FC8A516 /* TrainHubSheets.swift in Sources */,
 				2B1564EA72F37E0F4E6102CB /* TrainView.swift in Sources */,
+				E0AC8FD3A991CED676E31F98 /* WidgetSyncService.swift in Sources */,
 				9AB4418115DB38AC96C99CDA /* WorkoutModels.swift in Sources */,
 				89BDDC2934416E3A528E6D23 /* WorkoutTemplateModels.swift in Sources */,
 			);
@@ -508,6 +639,11 @@
 			isa = PBXTargetDependency;
 			target = 432DF491710373FAB25C1973 /* Nornir */;
 			targetProxy = 1B0B87DEB865D419CCEDC732 /* PBXContainerItemProxy */;
+		};
+		D6188D4723E5F3705F8E2E32 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 8878827115212929048D9C10 /* NornirWidgets */;
+			targetProxy = 78CEEF85C889354B0ACC7807 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -583,6 +719,50 @@
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
+		};
+		4917F2E8C16351CA8085F283 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = NornirWidgets/NornirWidgets.entitlements;
+				DEVELOPMENT_TEAM = CN34N2PKK8;
+				INFOPLIST_FILE = NornirWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.nornir.app.widgets;
+				PRODUCT_NAME = NornirWidgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		93D0DD90558BF406B2A53D0D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = NornirWidgets/NornirWidgets.entitlements;
+				DEVELOPMENT_TEAM = CN34N2PKK8;
+				INFOPLIST_FILE = NornirWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.nornir.app.widgets;
+				PRODUCT_NAME = NornirWidgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
 		};
 		B0DC94E7E13CA50657341D7C /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -690,6 +870,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Nornir/Resources/Nornir.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				DEVELOPMENT_TEAM = CN34N2PKK8;
 				ENABLE_PREVIEWS = YES;
@@ -713,6 +894,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Nornir/Resources/Nornir.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				DEVELOPMENT_TEAM = CN34N2PKK8;
 				ENABLE_PREVIEWS = YES;
@@ -748,6 +930,15 @@
 			buildConfigurations = (
 				E5C0FEBBE93575EECDB7BBBC /* Debug */,
 				DBBDE084333EFBEE5EDAD469 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A6D2E5571C029496DE7AC764 /* Build configuration list for PBXNativeTarget "NornirWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4917F2E8C16351CA8085F283 /* Debug */,
+				93D0DD90558BF406B2A53D0D /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

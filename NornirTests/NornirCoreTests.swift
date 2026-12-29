@@ -289,11 +289,20 @@ struct NornirCoreTests {
         #expect(stretches.contains("eq-stretch-calves"))
 
         let summary = CalendarSyncService.formatWorkoutSummary(logs: [warmup, bench, cardio])
-        #expect(summary?.title == "🏋️ 训练 · 热身 / 力量 / 有氧")
+        #expect(summary?.title == "🏋️ 训练 · 1组 · 600kg")
+        #expect(summary?.notes.contains("总览：3 个动作 · 1 组力量 · 容量 600 kg") == true)
         #expect(summary?.notes.contains("【热身】") == true)
         #expect(summary?.notes.contains("【力量】") == true)
         #expect(summary?.notes.contains("【有氧】") == true)
         #expect(summary?.notes.contains("8 档") == true)
+
+        let titledSummary = CalendarSyncService.formatWorkoutSummary(
+            logs: [warmup, bench, cardio],
+            sessionTitle: "胸背训练",
+            durationSeconds: 2700
+        )
+        #expect(titledSummary?.title == "🏋️ 胸背训练 · 1组 · 600kg")
+        #expect(titledSummary?.notes.contains("时长 45 分钟") == true)
     }
 
     @Test("BodyCompositionAdvisor computes Navy body fat, 9-tier match, BMI, and 7-day moving average")
@@ -838,5 +847,112 @@ struct NornirCoreTests {
         #expect(combinedWarmup.matchesEquipment(remoteKey: "eq-warmup-shoulder", name: "肩袖与上肢激活"))
         #expect(combinedWarmup.matchesEquipment(remoteKey: "eq-warmup-foam", name: "热身泡沫轴放松"))
         #expect(!combinedWarmup.matchesEquipment(remoteKey: "eq-warmup-hips", name: "动态开髋与下肢激活"))
+    }
+
+    @Test("Adaptive mealtime learner, widget state priority, milestone tiers, and interactive mutations")
+    func testWidgetMealtimeLearnerAndInteractiveMutations() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        func makeDate(day: Int, hour: Int, minute: Int) -> Date {
+            cal.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+        }
+
+        // 1. Learn custom lunch (~13:10) & dinner (~19:40) from photo timestamps
+        let samples = [
+            MealTimeSample(mealTypeRaw: "午餐", occurredAt: makeDate(day: 25, hour: 13, minute: 0)),
+            MealTimeSample(mealTypeRaw: "午餐", occurredAt: makeDate(day: 26, hour: 13, minute: 10)),
+            MealTimeSample(mealTypeRaw: "午餐", occurredAt: makeDate(day: 27, hour: 13, minute: 20)),
+            MealTimeSample(mealTypeRaw: "晚餐", occurredAt: makeDate(day: 26, hour: 19, minute: 30)),
+            MealTimeSample(mealTypeRaw: "晚餐", occurredAt: makeDate(day: 27, hour: 19, minute: 50))
+        ]
+        let learned = LearnedMealSchedule.learn(from: samples, calendar: cal)
+        #expect(learned.isLearned(for: .lunch))
+        #expect(learned.lunchMinute == 13 * 60 + 10)
+        #expect(learned.isLearned(for: .dinner))
+        #expect(learned.dinnerMinute == 19 * 60 + 40)
+        #expect(!learned.isLearned(for: .breakfast))
+
+        // Active nudge at 13:05 when lunch not logged, auto-cleared once lunch is logged
+        let check1305 = makeDate(day: 29, hour: 13, minute: 5)
+        let nudge = learned.activeMealNudge(at: check1305, loggedMealTypesToday: [], calendar: cal)
+        #expect(nudge?.slot == .lunch)
+        #expect(learned.activeMealNudge(at: check1305, loggedMealTypesToday: ["午餐"], calendar: cal) == nil)
+
+        // 2. Milestone tiers by cumulative training days
+        #expect(NonoMilestoneTier.forTrainingDays(0) == .starter)
+        #expect(NonoMilestoneTier.forTrainingDays(4) == .spark)
+        #expect(NonoMilestoneTier.forTrainingDays(9) == .fire)
+        #expect(NonoMilestoneTier.forTrainingDays(18) == .legend)
+
+        // 3. Widget priority & optimistic interactive buttons (+1 set, +30s rest, skip rest, 400ms debounce)
+        let suiteName = "nornir.test.widget.\(UUID().uuidString)"
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+
+        let now = makeDate(day: 29, hour: 13, minute: 5)
+        let snap = NornirWidgetSnapshot(
+            updatedAt: now,
+            dayKey: "2026-12-29",
+            mealSchedule: learned,
+            loggedMealTypesToday: [],
+            todayCalories: 400,
+            dailyCalorieGoal: 2100,
+            workoutMode: .planned,
+            sessionId: UUID().uuidString,
+            planTitle: "胸肩训练",
+            exercises: [
+                WidgetExerciseProgress(
+                    id: "item-1",
+                    equipmentKey: "eq-bench",
+                    equipmentName: "杠铃平板卧推",
+                    categoryKey: "cat-chest",
+                    phaseRaw: WorkoutPhase.strength.rawValue,
+                    unit: "kg",
+                    targetWeight: 60,
+                    targetReps: 10,
+                    isTimed: false,
+                    completedSets: 0,
+                    totalSets: 2
+                )
+            ],
+            restEndsAt: nil,
+            defaultRestSeconds: 90,
+            todayCompletedSets: 0,
+            todayTotalVolumeKg: 0,
+            totalTrainingDays: 7,
+            currentStreakDays: 3,
+            trainedDaysThisWeek: 3,
+            trainedWeekdaysMask: 0b0000111
+        )
+        NornirWidgetStore.saveSnapshot(snap, to: testDefaults, reloadWidgets: false)
+
+        // When planned during lunch window, mealtime nudge takes precedence over planned workout
+        let plannedAtLunch = NornirWidgetDisplayState.resolve(snapshot: snap, at: now, calendar: cal)
+        #expect(plannedAtLunch.pose == .hungry)
+
+        // Start workout -> active workout takes priority even during lunch window!
+        let started = NornirWidgetStore.applyStartPlannedWorkout(now: now, in: testDefaults, reloadWidgets: false)
+        #expect(started.workoutMode == .inProgress)
+        let activeState = NornirWidgetDisplayState.resolve(snapshot: started, at: now, calendar: cal)
+        #expect(activeState.kind == .workoutActive)
+
+        // Tap +1 set -> increments sets, computes volume, auto-starts 90s rest
+        let afterSet1 = NornirWidgetStore.applyCompleteNextSet(now: now.addingTimeInterval(1), in: testDefaults, reloadWidgets: false)
+        #expect(afterSet1.completedPlannedSets == 1)
+        #expect(afterSet1.todayTotalVolumeKg == 600)
+        #expect(afterSet1.restEndsAt != nil)
+
+        // Rapid double-tap within 200ms is debounced (still 1 set!)
+        let debounced = NornirWidgetStore.applyCompleteNextSet(now: now.addingTimeInterval(1.2), in: testDefaults, reloadWidgets: false)
+        #expect(debounced.completedPlannedSets == 1)
+
+        // Extend rest +30s
+        let extended = NornirWidgetStore.applyExtendRest(addedSeconds: 30, now: now.addingTimeInterval(2), in: testDefaults, reloadWidgets: false)
+        #expect(extended.restEndsAt!.timeIntervalSince(afterSet1.restEndsAt!) >= 29)
+
+        // Skip rest
+        let skipped = NornirWidgetStore.applySkipRest(now: now.addingTimeInterval(3), in: testDefaults, reloadWidgets: false)
+        #expect(skipped.restEndsAt == nil)
+        #expect(NornirWidgetStore.loadPendingActions(from: testDefaults).count == 4)
     }
 }

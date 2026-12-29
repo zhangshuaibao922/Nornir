@@ -695,12 +695,12 @@ struct ExerciseHistorySheet: View {
 
         return NornirCard(padding: 14) {
             HStack(spacing: 10) {
-                kpiTile(title: "累计打卡", value: "\(totalCount) 次", tint: accentColor)
-                kpiTile(title: "累计时长", value: "\(WorkoutSetLog.cleanNumber(totalMinutes)) 分钟", tint: .primary)
+                kpiCell(title: "累计打卡", value: "\(totalCount) 次", tint: accentColor)
+                kpiCell(title: "累计时长", value: "\(WorkoutSetLog.cleanNumber(totalMinutes)) 分钟", tint: .primary)
                 if totalDistance > 0 {
-                    kpiTile(title: "累计距离", value: "\(WorkoutSetLog.cleanNumber(totalDistance)) km", tint: .primary)
+                    kpiCell(title: "累计距离", value: "\(WorkoutSetLog.cleanNumber(totalDistance)) km", tint: .primary)
                 } else {
-                    kpiTile(title: "平均单次", value: "\(WorkoutSetLog.cleanNumber(avgMinutes)) 分钟", tint: .primary)
+                    kpiCell(title: "平均单次", value: "\(WorkoutSetLog.cleanNumber(avgMinutes)) 分钟", tint: .primary)
                 }
             }
         }

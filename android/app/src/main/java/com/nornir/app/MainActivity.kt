@@ -206,6 +206,7 @@ class MainActivity : ComponentActivity() {
                                     selectedDate = sharedDate,
                                     onOpenAssistant = { showAIAssistant = true },
                                     onOpenSettings = { openSettings(null) },
+                                    onOpenBudgetSettings = { openSettings(SettingsDestination.SPEND_BUDGET) },
                                     incomingScreenshotUri = incomingScreenshotUri,
                                     onConsumeIncomingScreenshot = { incomingScreenshotUri = null },
                                     incomingSharedText = incomingSharedText,
@@ -267,6 +268,26 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
+        val widgetTarget = intent.getStringExtra(com.nornir.app.widget.NornirAppWidgetProvider.EXTRA_WIDGET_TARGET)
+        if (!widgetTarget.isNullOrBlank()) {
+            sharedDate = LocalDate.now()
+            when (widgetTarget) {
+                "meals" -> {
+                    activeTab = NornirTab.MEALS
+                    hasResolvedInitialTab = true
+                }
+                "train_active" -> {
+                    activeTab = NornirTab.TRAIN
+                    hasResolvedInitialTab = true
+                    pendingQuickTrain = true
+                }
+                "train" -> {
+                    activeTab = NornirTab.TRAIN
+                    hasResolvedInitialTab = true
+                }
+            }
+            return
+        }
         when (intent.action) {
             Intent.ACTION_SEND -> {
                 val type = intent.type.orEmpty()

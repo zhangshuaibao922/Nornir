@@ -3,6 +3,12 @@ import SwiftData
 import SwiftUI
 import UIKit
 
+private struct ManualMealRequest: Identifiable {
+    let id = UUID()
+    let targetDate: Date
+    let initialMealType: MealType?
+}
+
 struct MealsView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -19,17 +25,41 @@ struct MealsView: View {
     @State private var showCamera = false
     @State private var selectedPhotoItem: PhotosPickerItem? = nil
     @State private var showPhotoPicker = false
-    @State private var showManualSheet = false
+    @State private var manualMealRequest: ManualMealRequest? = nil
     @State private var activeMealDetail: MealRecord? = nil
+    @State private var showDatePickerSheet = false
 
     @State private var pendingImageForConsent: UIImage? = nil
     @State private var showPrivacyConsentAlert = false
     @State private var showMissingKeyAlert = false
     @State private var errorMessage: String? = nil
+    @State private var hapticSoftCount = 0
     @State private var hapticSuccessCount = 0
+
+    private var calendar: Calendar {
+        var cal = Calendar.current
+        cal.firstWeekday = 2
+        return cal
+    }
 
     private var selectedDayKey: String {
         DayKeyFormatter.dayKey(for: selectedDate)
+    }
+
+    private var displayedWeekDates: [Date] {
+        DayKeyFormatter.weekDates(for: selectedDate)
+    }
+
+    private var isViewingToday: Bool {
+        calendar.isDateInToday(selectedDate)
+    }
+
+    private var loggedDayKeys: Set<String> {
+        Set(allMeals.map(\.dayKey))
+    }
+
+    private var weekHasAnyLogs: Bool {
+        displayedWeekDates.contains { loggedDayKeys.contains(DayKeyFormatter.dayKey(for: $0)) }
     }
 
     private var dayMeals: [MealRecord] {
@@ -38,20 +68,28 @@ struct MealsView: View {
             .sorted { $0.occurredAt < $1.occurredAt }
     }
 
+    private var mealsByType: [MealType: [MealRecord]] {
+        Dictionary(grouping: dayMeals, by: \.mealType)
+    }
+
+    private var effectiveDayMeals: [MealRecord] {
+        dayMeals.filter { $0.status == .completed || $0.status == .manual }
+    }
+
     private var totalCalories: Double {
-        dayMeals.reduce(0) { $0 + $1.effectiveCalories }
+        effectiveDayMeals.reduce(0) { $0 + $1.effectiveCalories }
     }
 
     private var totalProtein: Double {
-        dayMeals.reduce(0) { $0 + $1.effectiveProtein }
+        effectiveDayMeals.reduce(0) { $0 + $1.effectiveProtein }
     }
 
     private var totalCarbs: Double {
-        dayMeals.reduce(0) { $0 + $1.effectiveCarbs }
+        effectiveDayMeals.reduce(0) { $0 + $1.effectiveCarbs }
     }
 
     private var totalFat: Double {
-        dayMeals.reduce(0) { $0 + $1.effectiveFat }
+        effectiveDayMeals.reduce(0) { $0 + $1.effectiveFat }
     }
 
     private var frequentMeals: [MealRecord] {
@@ -61,78 +99,41 @@ struct MealsView: View {
             let key = meal.title.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !key.isEmpty, meal.effectiveCalories > 0, seen.insert(key).inserted else { continue }
             list.append(meal)
-            if list.count >= 5 { break }
+            if list.count >= 6 { break }
         }
         return list
     }
 
     var body: some View {
         NavigationStack {
-            ZStack(alignment: .bottomTrailing) {
-                ScrollView {
-                    VStack(spacing: NornirTheme.spacingMD) {
-                        daySwitcherBar
-                        dailyNutritionCard
-                        if !frequentMeals.isEmpty {
-                            quickRepeatRow
-                        }
-                        mealsListSection
-                    }
-                    .padding(.horizontal, NornirTheme.spacingMD)
-                    .padding(.top, 8)
-                    .padding(.bottom, 128)
-                }
-                .background(Color(.systemGroupedBackground))
-
-                // Floating Liquid Glass capture bar
-                GlassEffectContainer(spacing: 10) {
-                    HStack(spacing: 10) {
-                        Button {
-                            showManualSheet = true
-                        } label: {
-                            Label("手动/扫码", systemImage: "barcode.viewfinder")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 13)
-                        }
-                        .tint(.primary)
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                        .accessibilityLabel("手动记餐或扫条形码")
-
-                        Button {
-                            showPhotoPicker = true
-                        } label: {
-                            Image(systemName: "photo")
-                                .font(.headline)
-                                .foregroundStyle(.primary)
-                                .frame(width: 46, height: 46)
-                        }
-                        .tint(.primary)
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .accessibilityLabel("从相册选择餐食照片")
-
-                        Button {
-                            triggerCameraOrPicker()
-                        } label: {
-                            Label("拍餐算卡", systemImage: "camera.fill")
-                                .font(.headline)
-                                .foregroundStyle(NornirTheme.mealsAccent)
-                                .padding(.horizontal, 18)
-                                .padding(.vertical, 13)
-                        }
-                        .glassEffect(
-                            .regular.tint(NornirTheme.mealsAccent.opacity(0.18)).interactive(),
-                            in: .capsule
-                        )
-                        .accessibilityLabel("拍摄餐食照片估算卡路里")
+            ScrollView {
+                VStack(spacing: NornirTheme.spacingMD) {
+                    weeklyCalendarCard
+                    dailyNutritionCard
+                    mealSlotsCard
+                    if !frequentMeals.isEmpty {
+                        quickRepeatSection
                     }
                 }
-                .padding(.trailing, 20)
-                .padding(.bottom, 16)
+                .padding(.horizontal, NornirTheme.spacingMD)
+                .padding(.top, 8)
+                .padding(.bottom, 36)
             }
+            .background(Color(.systemGroupedBackground))
             .navigationTitle("饮食")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        hapticSoftCount += 1
+                        showDatePickerSheet = true
+                    } label: {
+                        Image(systemName: "calendar")
+                    }
+                    .tint(.primary)
+                    .accessibilityLabel("选择日期")
+                }
+
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(action: onOpenAssistant) {
                         Image(systemName: "sparkles")
@@ -168,11 +169,17 @@ struct MealsView: View {
                 }
                 .ignoresSafeArea()
             }
-            .sheet(isPresented: $showManualSheet) {
-                ManualMealSheet(targetDate: selectedDate)
+            .sheet(item: $manualMealRequest) { req in
+                ManualMealSheet(
+                    targetDate: req.targetDate,
+                    initialMealType: req.initialMealType
+                )
             }
             .sheet(item: $activeMealDetail) { meal in
                 MealDetailSheet(meal: meal)
+            }
+            .sheet(isPresented: $showDatePickerSheet) {
+                MealDatePickerSheet(selectedDate: $selectedDate)
             }
             .alert("允许使用 \(config.provider.title) 识别餐食照片？", isPresented: $showPrivacyConsentAlert) {
                 Button("允许并继续") {
@@ -192,12 +199,12 @@ struct MealsView: View {
                 Button("去设置填写 Key") {
                     onOpenAISettings()
                 }
-                Button("先手动/扫码记录") {
-                    showManualSheet = true
+                Button("改用手动 / 扫码记录") {
+                    openManualSheet(for: nil)
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("拍照识图与 AI 助手支持你自带 OpenAI、DeepSeek 或豆包 API Key，配好后即可直连识别。")
+                Text("拍照识图与 AI 助手支持自带 OpenAI、DeepSeek 或豆包 API Key；不填 Key 也可随时使用手动或扫码记餐。")
             }
             .alert("提示", isPresented: Binding(
                 get: { errorMessage != nil },
@@ -207,102 +214,272 @@ struct MealsView: View {
             } message: {
                 Text(errorMessage ?? "")
             }
+            .sensoryFeedback(.impact(flexibility: .soft), trigger: hapticSoftCount)
             .sensoryFeedback(.success, trigger: hapticSuccessCount)
+            .onChange(of: allMeals.count) { _, _ in
+                WidgetSyncService.publishSnapshot(in: modelContext)
+            }
         }
     }
 
-    // MARK: - Date Switcher
-
-    private var daySwitcherBar: some View {
-        HStack {
-            Button {
-                shiftDay(by: -1)
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(width: 32, height: 32)
-            }
-            .accessibilityLabel("前一天")
-
-            Spacer()
-
-            Text(DayKeyFormatter.shortDateTitle(for: selectedDate))
-                .font(.headline)
-
-            Spacer()
-
-            Button {
-                shiftDay(by: 1)
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(width: 32, height: 32)
-            }
-            .accessibilityLabel("后一天")
-        }
-        .foregroundStyle(.primary)
-        .padding(.horizontal, 6)
+    private var activeMealNudgeNow: ActiveMealNudge? {
+        guard isViewingToday else { return nil }
+        let valid = allMeals.filter { $0.status != .failed }
+        let schedule = LearnedMealSchedule.learn(from: valid.map { MealTimeSample(mealTypeRaw: $0.mealTypeRaw, occurredAt: $0.occurredAt) })
+        let loggedToday = Set(valid.filter { $0.dayKey == selectedDayKey }.map(\.mealTypeRaw))
+        return schedule.activeMealNudge(at: Date(), loggedMealTypesToday: loggedToday)
     }
 
-    // MARK: - Daily Nutrition Ring & Macros
+    private func mealType(for slot: MealtimeSlot) -> MealType {
+        switch slot {
+        case .breakfast: return .breakfast
+        case .lunch: return .lunch
+        case .dinner: return .dinner
+        }
+    }
+
+    // MARK: - Card A: Weekly Meal Calendar (Unified with Train's Weekly Strip)
+
+    private var weeklyCalendarCard: some View {
+        NornirCard(padding: 16) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("饮食日历")
+                            .font(.headline)
+
+                        Text(DayKeyFormatter.weekRangeFullLabel(for: selectedDate))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+
+                    Spacer()
+
+                    if !isViewingToday {
+                        Button("回到今天") {
+                            withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
+                                selectedDate = Date()
+                            }
+                            hapticSoftCount += 1
+                        }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .tint(NornirTheme.mealsAccent)
+                    } else if let nudge = activeMealNudgeNow {
+                        Button {
+                            hapticSoftCount += 1
+                            openManualSheet(for: mealType(for: nudge.slot))
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(NonoMascotPose.hungry.assetName)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .scaledToFit()
+                                    .frame(width: 28, height: 28)
+                                Text("记\(nudge.slot.rawValue)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(NornirTheme.mealsAccent)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(NornirTheme.mealsAccent.opacity(0.12), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(nudge.slot.cuteHeadline)，点击记餐")
+                    }
+                }
+
+                HStack(spacing: 0) {
+                    ForEach(Array(displayedWeekDates.enumerated()), id: \.offset) { idx, date in
+                        let dk = DayKeyFormatter.dayKey(for: date)
+                        let isSelected = dk == selectedDayKey
+                        let isToday = calendar.isDateInToday(date)
+                        let hasLogs = loggedDayKeys.contains(dk)
+
+                        Button {
+                            withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
+                                selectedDate = date
+                            }
+                            hapticSoftCount += 1
+                        } label: {
+                            VStack(spacing: 5) {
+                                Text(DayKeyFormatter.weekdayShortLabel(for: idx + 1))
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+
+                                Text("\(calendar.component(.day, from: date))")
+                                    .font(.headline.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(
+                                        isSelected ? .white : (isToday ? NornirTheme.mealsAccent : .primary)
+                                    )
+                                    .frame(width: 34, height: 34)
+                                    .background {
+                                        if isSelected {
+                                            Circle().fill(NornirTheme.mealsFilledAccent)
+                                        } else if isToday {
+                                            Circle().strokeBorder(NornirTheme.mealsAccent, lineWidth: 1.5)
+                                        }
+                                    }
+
+                                if weekHasAnyLogs {
+                                    Circle()
+                                        .fill(hasLogs ? NornirTheme.mealsAccent : Color.clear)
+                                        .frame(width: 4, height: 4)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 2)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, -4)
+                .gesture(
+                    DragGesture(minimumDistance: 30)
+                        .onEnded { value in
+                            if value.translation.width < -40 {
+                                shiftWeek(by: 1)
+                            } else if value.translation.width > 40 {
+                                shiftWeek(by: -1)
+                            }
+                        }
+                )
+            }
+        }
+    }
+
+    // MARK: - Card B: Daily Nutrition Dashboard + Grounded Action Hierarchy
 
     private var dailyNutritionCard: some View {
         let goal = max(500, Double(config.dailyCalorieGoal))
         let progress = min(1.0, totalCalories / goal)
-        let remaining = Int(goal - totalCalories)
+        let remaining = Int((goal - totalCalories).rounded())
+        let isOver = totalCalories > goal
+        let isAIConfigured = config.snapshot.isConfigured
+
+        let headlineText: String = {
+            if isOver { return "已超出 \(abs(remaining).formatted()) kcal" }
+            if remaining == 0 { return "已达到热量目标" }
+            return "还可摄入 \(remaining.formatted()) kcal"
+        }()
 
         return NornirCard {
-            HStack(spacing: 18) {
-                ZStack {
-                    Circle()
-                        .stroke(NornirTheme.mealsAccent.opacity(0.15), lineWidth: 11)
-                    Circle()
-                        .trim(from: 0, to: progress)
-                        .stroke(
-                            totalCalories > goal ? Color.red : NornirTheme.mealsAccent,
-                            style: StrokeStyle(lineWidth: 11, lineCap: .round)
-                        )
-                        .rotationEffect(.degrees(-90))
-                        .animation(NornirMotion.standard(reduceMotion: reduceMotion), value: progress)
+            VStack(spacing: 16) {
+                HStack(spacing: 18) {
+                    ZStack {
+                        Circle()
+                            .stroke(NornirTheme.mealsAccent.opacity(0.14), lineWidth: 10)
+                        Circle()
+                            .trim(from: 0, to: progress)
+                            .stroke(
+                                isOver ? Color.red : NornirTheme.mealsAccent,
+                                style: StrokeStyle(lineWidth: 10, lineCap: .round)
+                            )
+                            .rotationEffect(.degrees(-90))
+                            .animation(NornirMotion.standard(reduceMotion: reduceMotion), value: progress)
 
-                    VStack(spacing: 2) {
-                        Text("\(Int(totalCalories))")
-                            .font(.system(size: 24, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                        Text("kcal")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                        VStack(spacing: 2) {
+                            Text("\(Int(totalCalories.rounded()))")
+                                .font(.system(size: 24, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                            Text("kcal")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(width: 96, height: 96)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Button(action: onOpenMealsGoal) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(headlineText)
+                                    .font(.headline)
+                                    .foregroundStyle(isOver ? Color.red : Color.primary)
+                                    .monospacedDigit()
+                                HStack(spacing: 4) {
+                                    Text("目标 \(config.dailyCalorieGoal.formatted()) kcal · 蛋白 \(config.dailyProteinGoal)g")
+                                        .font(.caption)
+                                        .foregroundStyle(NornirTheme.secondaryLabel)
+                                        .monospacedDigit()
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundStyle(NornirTheme.secondaryLabel)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("调整每日热量与蛋白质目标")
+
+                        HStack(spacing: 12) {
+                            macroColumn(title: "蛋白质", value: totalProtein, goal: Double(config.dailyProteinGoal), color: NornirTheme.proteinColor)
+                            macroColumn(title: "碳水", value: totalCarbs, goal: 220, color: NornirTheme.carbsColor)
+                            macroColumn(title: "脂肪", value: totalFat, goal: 65, color: NornirTheme.fatColor)
+                        }
                     }
                 }
-                .frame(width: 96, height: 96)
 
-                VStack(alignment: .leading, spacing: 10) {
-                    Button(action: onOpenMealsGoal) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(remaining >= 0 ? "今日还可摄入 \(remaining) kcal" : "今日已超出 \(abs(remaining)) kcal")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(remaining >= 0 ? Color.primary : Color.red)
-                                .monospacedDigit()
-                            HStack(spacing: 4) {
-                                Text("目标 \(config.dailyCalorieGoal) kcal · 蛋白目标 \(config.dailyProteinGoal)g")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(.tertiary)
-                            }
+                // Single grounded primary CTA + clean secondary links when AI is configured
+                VStack(spacing: 10) {
+                    if isAIConfigured {
+                        Button {
+                            hapticSoftCount += 1
+                            triggerCameraOrPicker()
+                        } label: {
+                            Label("拍餐算卡", systemImage: "camera.fill")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity, minHeight: 24)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("调整每日热量与蛋白质目标")
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .buttonBorderShape(.capsule)
+                        .tint(NornirTheme.mealsFilledAccent)
 
-                    HStack(spacing: 12) {
-                        macroColumn(title: "蛋白质", value: totalProtein, goal: Double(config.dailyProteinGoal), color: NornirTheme.proteinColor)
-                        macroColumn(title: "碳水", value: totalCarbs, goal: 220, color: NornirTheme.carbsColor)
-                        macroColumn(title: "脂肪", value: totalFat, goal: 65, color: NornirTheme.fatColor)
+                        HStack(spacing: 0) {
+                            Button {
+                                hapticSoftCount += 1
+                                showPhotoPicker = true
+                            } label: {
+                                Label("相册识餐", systemImage: "photo")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .frame(maxWidth: .infinity, minHeight: 34)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().frame(height: 16)
+
+                            Button {
+                                hapticSoftCount += 1
+                                openManualSheet(for: nil)
+                            } label: {
+                                Label("手动 / 扫码", systemImage: "barcode.viewfinder")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .frame(maxWidth: .infinity, minHeight: 34)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    } else {
+                        Button {
+                            hapticSoftCount += 1
+                            openManualSheet(for: nil)
+                        } label: {
+                            Label("手动 / 扫码记餐", systemImage: "plus")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity, minHeight: 24)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .buttonBorderShape(.capsule)
+                        .tint(NornirTheme.mealsFilledAccent)
                     }
                 }
             }
@@ -314,13 +491,13 @@ struct MealsView: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.caption2)
-                .foregroundStyle(.secondary)
-            Text("\(Int(value))g")
+                .foregroundStyle(NornirTheme.secondaryLabel)
+            Text("\(Int(value.rounded()))g")
                 .font(.caption.weight(.bold))
                 .monospacedDigit()
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(color.opacity(0.16))
+                    Capsule().fill(color.opacity(0.14))
                     Capsule().fill(color).frame(width: geo.size.width * ratio)
                 }
             }
@@ -328,11 +505,156 @@ struct MealsView: View {
         }
     }
 
-    // MARK: - Quick Repeat Frequent Meals
+    // MARK: - Card C: Structured 4 Meal Slots (Breakfast / Lunch / Dinner / Snack)
 
-    private var quickRepeatRow: some View {
+    private var mealSlotsCard: some View {
+        NornirCard(padding: 0) {
+            VStack(spacing: 0) {
+                ForEach(Array(MealType.allCases.enumerated()), id: \.element.id) { idx, type in
+                    let slotMeals = mealsByType[type] ?? []
+                    mealSlotSection(type: type, meals: slotMeals)
+
+                    if idx < MealType.allCases.count - 1 {
+                        Divider().padding(.leading, 52)
+                    }
+                }
+            }
+        }
+    }
+
+    private func mealSlotSection(type: MealType, meals: [MealRecord]) -> some View {
+        let slotCalories = meals
+            .filter { $0.status == .completed || $0.status == .manual }
+            .reduce(0.0) { $0 + $1.effectiveCalories }
+
+        return VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: type.symbolName)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(NornirTheme.mealsAccent)
+                    .frame(width: 28, height: 28)
+
+                Text(type.title)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.primary)
+
+                Spacer(minLength: 8)
+
+                if slotCalories > 0 {
+                    Text("\(Int(slotCalories.rounded())) kcal")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+
+                Button {
+                    hapticSoftCount += 1
+                    openManualSheet(for: type)
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(NornirTheme.mealsAccent)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("添加\(type.title)")
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 4)
+            .frame(minHeight: 56)
+
+            if !meals.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(Array(meals.enumerated()), id: \.element.id) { mealIdx, meal in
+                        if mealIdx > 0 {
+                            Divider().padding(.leading, 56)
+                        }
+                        mealSlotItemRow(meal)
+                    }
+                }
+                .padding(.bottom, 6)
+            }
+        }
+    }
+
+    private func mealSlotItemRow(_ meal: MealRecord) -> some View {
+        Button {
+            activeMealDetail = meal
+        } label: {
+            HStack(spacing: 10) {
+                if let data = meal.photoData, let uiImg = UIImage(data: data) {
+                    Image(uiImage: uiImg)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 40, height: 40)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                } else {
+                    Color.clear
+                        .frame(width: 28, height: 1)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(meal.title)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    if meal.status == .pending {
+                        HStack(spacing: 4) {
+                            ProgressView().controlSize(.mini)
+                            Text("正在识别…")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if meal.status == .failed {
+                        Text("识别失败 · 点此重试或手动编辑")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    } else {
+                        Text("蛋白 \(Int(meal.effectiveProtein.rounded()))g · 碳水 \(Int(meal.effectiveCarbs.rounded()))g · 脂肪 \(Int(meal.effectiveFat.rounded()))g")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                if meal.status == .completed || meal.status == .manual {
+                    Text("\(Int(meal.effectiveCalories.rounded())) kcal")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .monospacedDigit()
+                }
+
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.leading, meal.photoData != nil ? 16 : 28)
+            .padding(.trailing, 16)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("再记一份", systemImage: "doc.on.doc") {
+                duplicateMeal(meal)
+            }
+            Button("删除", systemImage: "trash", role: .destructive) {
+                modelContext.delete(meal)
+                try? modelContext.save()
+            }
+        }
+    }
+
+    // MARK: - Section D: Frequent Meals Quick Repeat
+
+    private var quickRepeatSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("常吃一键复记")
+            Text("常吃复记")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .padding(.leading, 4)
@@ -347,8 +669,9 @@ struct MealsView: View {
                                 Image(systemName: "plus.circle.fill")
                                     .foregroundStyle(NornirTheme.mealsAccent)
                                 Text(sample.title)
+                                    .foregroundStyle(.primary)
                                     .lineLimit(1)
-                                Text("\(Int(sample.effectiveCalories)) kcal")
+                                Text("\(Int(sample.effectiveCalories.rounded())) kcal")
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
                             }
@@ -364,136 +687,19 @@ struct MealsView: View {
         }
     }
 
-    // MARK: - Meals Timeline
-
-    @ViewBuilder
-    private var mealsListSection: some View {
-        if dayMeals.isEmpty {
-            if config.snapshot.isConfigured {
-                Button {
-                    triggerCameraOrPicker()
-                } label: {
-                    NornirEmptyState(
-                        symbol: "camera.viewfinder",
-                        tint: NornirTheme.mealsAccent,
-                        title: "拍一张照，记录这一餐的热量",
-                        subtitle: "点右下角「拍餐算卡」后台自动拆解菜品与蛋白质，也可随时手动输入或扫条形码。"
-                    )
-                }
-                .buttonStyle(.plain)
-            } else {
-                NornirEmptyState(
-                    symbol: "fork.knife",
-                    tint: NornirTheme.mealsAccent,
-                    title: "记录今天的第一餐",
-                    subtitle: "支持手动输入与扫条形码，无需配置 AI Key 即可使用；填入 Key 后还支持拍照自动算卡。",
-                    actionTitle: "手动 / 扫码记餐",
-                    action: { showManualSheet = true }
-                )
-            }
-        } else {
-            VStack(spacing: 12) {
-                ForEach(dayMeals) { meal in
-                    mealRowCard(meal)
-                }
-            }
-        }
-    }
-
-    private func mealRowCard(_ meal: MealRecord) -> some View {
-        Button {
-            activeMealDetail = meal
-        } label: {
-            NornirCard(padding: 12) {
-                HStack(spacing: 12) {
-                    mealThumbnail(meal)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Label(meal.mealType.title, systemImage: meal.mealType.symbolName)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(NornirTheme.mealsAccent)
-                            Text(DayKeyFormatter.timeString(for: meal.occurredAt))
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                                .monospacedDigit()
-                            Spacer()
-                            if meal.status == .pending {
-                                HStack(spacing: 4) {
-                                    ProgressView().controlSize(.mini)
-                                    Text("识别中")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                            } else if meal.status == .failed {
-                                Text("识别失败")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.red)
-                            }
-                        }
-
-                        Text(meal.title)
-                            .font(.headline)
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-
-                        if meal.status == .completed || meal.status == .manual {
-                            HStack(spacing: 10) {
-                                Text("\(Int(meal.effectiveCalories)) kcal")
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(NornirTheme.mealsAccent)
-                                    .monospacedDigit()
-                                Text("蛋白 \(Int(meal.effectiveProtein))g · 碳水 \(Int(meal.effectiveCarbs))g")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                            }
-                        } else if !meal.aiSummary.isEmpty {
-                            Text(meal.aiSummary)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
-                    }
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button("再记一份", systemImage: "doc.on.doc") {
-                duplicateMeal(meal)
-            }
-            Button("删除", systemImage: "trash", role: .destructive) {
-                modelContext.delete(meal)
-                try? modelContext.save()
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func mealThumbnail(_ meal: MealRecord) -> some View {
-        if let data = meal.photoData, let uiImg = UIImage(data: data) {
-            Image(uiImage: uiImg)
-                .resizable()
-                .scaledToFill()
-                .frame(width: 64, height: 64)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        } else {
-            Image(systemName: "fork.knife")
-                .font(.title3)
-                .foregroundStyle(NornirTheme.mealsAccent)
-                .frame(width: 64, height: 64)
-                .background(NornirTheme.mealsAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-    }
-
     // MARK: - Actions & Async Photo Analysis
+
+    private func openManualSheet(for mealType: MealType?) {
+        manualMealRequest = ManualMealRequest(
+            targetDate: combineDateWithCurrentTime(selectedDate),
+            initialMealType: mealType
+        )
+    }
 
     private func triggerCameraOrPicker() {
         if UIImagePickerController.isSourceTypeAvailable(.camera) {
             showCamera = true
         } else {
-            // Simulator fallback: directly open photo library
             showPhotoPicker = true
         }
     }
@@ -517,7 +723,6 @@ struct MealsView: View {
             return
         }
 
-        // Optimistic immediate insert so user never waits on a blocking spinner
         let mealDate = combineDateWithCurrentTime(selectedDate)
         let pendingMeal = MealRecord(
             occurredAt: mealDate,
@@ -581,7 +786,7 @@ struct MealsView: View {
         let mealDate = combineDateWithCurrentTime(selectedDate)
         let copy = MealRecord(
             occurredAt: mealDate,
-            mealType: .suggested(for: mealDate),
+            mealType: sample.mealType,
             title: sample.title,
             status: .manual,
             baseCalories: sample.baseCalories,
@@ -599,12 +804,13 @@ struct MealsView: View {
         hapticSuccessCount += 1
     }
 
-    private func shiftDay(by offset: Int) {
-        if let shifted = Calendar.current.date(byAdding: .day, value: offset, to: selectedDate) {
-            withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
+    private func shiftWeek(by deltaWeeks: Int) {
+        withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
+            if let shifted = calendar.date(byAdding: .day, value: deltaWeeks * 7, to: selectedDate) {
                 selectedDate = shifted
             }
         }
+        hapticSoftCount += 1
     }
 
     private func combineDateWithCurrentTime(_ date: Date) -> Date {
@@ -616,5 +822,42 @@ struct MealsView: View {
             second: 0,
             of: DayKeyFormatter.startOfDay(date)
         ) ?? date
+    }
+}
+
+private struct MealDatePickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var selectedDate: Date
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                DatePicker(
+                    "选择日期",
+                    selection: $selectedDate,
+                    displayedComponents: [.date]
+                )
+                .datePickerStyle(.graphical)
+                .tint(NornirTheme.mealsAccent)
+                .padding(.horizontal, 12)
+                Spacer(minLength: 0)
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("选择饮食日期")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("今天") {
+                        selectedDate = Date()
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
     }
 }

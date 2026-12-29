@@ -404,7 +404,10 @@ fun AutomationGuideSheet(onDismiss: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun QuickAddExpenseSheet(onDismiss: () -> Unit) {
+fun QuickAddExpenseSheet(
+    initialOccurredAtMillis: Long = System.currentTimeMillis(),
+    onDismiss: () -> Unit
+) {
     val context = LocalContext.current
     val app = remember(context) { NornirApplication.from(context) }
     val scope = rememberCoroutineScope()
@@ -452,7 +455,7 @@ fun QuickAddExpenseSheet(onDismiss: () -> Unit) {
                             merchant = merchant.trim().ifEmpty { resolvedCat.title },
                             category = resolvedCat,
                             source = PaymentSource.MANUAL,
-                            occurredAt = System.currentTimeMillis(),
+                            occurredAt = initialOccurredAtMillis,
                             note = note.trim(),
                             rawSnippet = smartInput.trim()
                         )

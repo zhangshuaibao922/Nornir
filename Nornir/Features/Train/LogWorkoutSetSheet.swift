@@ -1393,7 +1393,8 @@ struct LogWorkoutSetSheet: View {
 
     private func syncCalendar(withAdditional newLog: WorkoutSetLog) {
         let targetKey = DayKeyFormatter.dayKey(for: newLog.performedAt)
-        let updatedDayLogs = allLogs.filter { $0.dayKey == targetKey } + [newLog]
+        let freshLogs = (try? modelContext.fetch(FetchDescriptor<WorkoutSetLog>())) ?? (allLogs + [newLog])
+        let updatedDayLogs = freshLogs.filter { $0.dayKey == targetKey }
         Task {
             await CalendarSyncService.shared.syncWorkoutDay(day: newLog.performedAt, logs: updatedDayLogs)
         }

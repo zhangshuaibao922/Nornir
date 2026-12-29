@@ -14,6 +14,7 @@ struct ContentView: View {
     @State private var sharedDate: Date = Date()
     @State private var settingsPresentation: SettingsPresentation? = nil
     @State private var showAIAssistant = false
+    @State private var resumeActiveWorkoutTick: Int = 0
 
     init() {
         _activeTab = State(initialValue: AIConfigStore.shared.effectiveLaunchTab)
@@ -48,10 +49,14 @@ struct ContentView: View {
                 onOpenSettings: { openSettings(destination: .aiConfig) }
             )
         }
+        .onOpenURL { url in
+            handleDeepLink(url)
+        }
         .task {
             EquipmentCatalogService.seedIfNeeded(in: modelContext)
             WorkoutTemplateSeeder.seedIfNeeded(in: modelContext)
             NotificationService.shared.registerCategoriesAndDelegate()
+            WidgetSyncService.reconcileAndPublish(in: modelContext)
             // Quietly check CloudKit Public DB for developer-added gym machines
             _ = await EquipmentCatalogService.syncFromCloudKitPublicDB(in: modelContext)
         }
@@ -63,6 +68,7 @@ struct ContentView: View {
         case .train:
             TrainView(
                 selectedDate: $sharedDate,
+                resumeActiveWorkoutTick: resumeActiveWorkoutTick,
                 onOpenAssistant: { showAIAssistant = true },
                 onOpenSettings: { openSettings() },
                 onOpenAISettings: { openSettings(destination: .aiConfig) }
@@ -79,8 +85,33 @@ struct ContentView: View {
             SpendView(
                 selectedDate: $sharedDate,
                 onOpenAssistant: { showAIAssistant = true },
-                onOpenSettings: { openSettings() }
+                onOpenSettings: { openSettings() },
+                onOpenBudgetSettings: { openSettings(destination: .spendBudget) }
             )
+        }
+    }
+
+    private func handleDeepLink(_ url: URL) {
+        guard url.scheme?.lowercased() == "nornir" else { return }
+        WidgetSyncService.reconcileAndPublish(in: modelContext)
+        let host = (url.host ?? "").lowercased()
+        let path = url.path.lowercased()
+
+        switch host {
+        case "meals":
+            sharedDate = Date()
+            activeTab = .meals
+        case "spend":
+            sharedDate = Date()
+            activeTab = .spend
+        case "train":
+            sharedDate = Date()
+            activeTab = .train
+            if path.contains("active") {
+                resumeActiveWorkoutTick += 1
+            }
+        default:
+            break
         }
     }
 

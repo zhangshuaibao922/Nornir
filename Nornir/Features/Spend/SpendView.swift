@@ -15,6 +15,13 @@ private struct SpendStatusBannerData {
     let message: String
 }
 
+private struct DailySpendBarPoint: Identifiable {
+    let day: Int
+    let total: Double
+    let isToday: Bool
+    var id: Int { day }
+}
+
 struct SpendView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -24,21 +31,65 @@ struct SpendView: View {
     @Binding var selectedDate: Date
     let onOpenAssistant: () -> Void
     let onOpenSettings: () -> Void
+    let onOpenBudgetSettings: () -> Void
 
     @State private var config = AIConfigStore.shared
     @State private var displayedMonth: Date = Date()
     @State private var selectedCategoryFilter: ExpenseCategory? = nil
+    @State private var selectedChartDay: Int? = nil
+    @State private var showMonthPicker = false
     @State private var showQuickAdd = false
     @State private var showAutomationGuide = false
     @State private var showScreenshotPicker = false
     @State private var selectedScreenshotItem: PhotosPickerItem? = nil
     @State private var editingExpense: ExpenseRecord? = nil
     @State private var statusBanner: SpendStatusBannerData? = nil
-    @State private var hapticCount = 0
+    @State private var hapticSoftCount = 0
+    @State private var hapticSuccessCount = 0
+
+    private var calendar: Calendar { Calendar.current }
+
+    private var displayedYearMonth: (year: Int, month: Int) {
+        let comps = calendar.dateComponents([.year, .month], from: displayedMonth)
+        return (comps.year ?? 2026, comps.month ?? 1)
+    }
+
+    private var currentYearMonth: (year: Int, month: Int) {
+        let comps = calendar.dateComponents([.year, .month], from: Date())
+        return (comps.year ?? 2026, comps.month ?? 1)
+    }
+
+    private var monthComparison: Int {
+        let d = displayedYearMonth.year * 12 + displayedYearMonth.month
+        let c = currentYearMonth.year * 12 + currentYearMonth.month
+        if d < c { return -1 }
+        if d > c { return 1 }
+        return 0
+    }
+
+    private var isCurrentMonth: Bool { monthComparison == 0 }
+    private var isPastMonth: Bool { monthComparison < 0 }
+    private var isFutureMonth: Bool { monthComparison > 0 }
+
+    private var daysInDisplayedMonth: Int {
+        calendar.range(of: .day, in: .month, for: displayedMonth)?.count ?? 30
+    }
+
+    private var currentDayOfMonth: Int {
+        max(1, min(daysInDisplayedMonth, calendar.component(.day, from: Date())))
+    }
+
+    private var defaultExpenseDateForDisplayedMonth: Date {
+        if isCurrentMonth { return Date() }
+        var comps = calendar.dateComponents([.year, .month], from: displayedMonth)
+        comps.day = isPastMonth ? daysInDisplayedMonth : 1
+        comps.hour = 12
+        comps.minute = 0
+        return calendar.date(from: comps) ?? displayedMonth
+    }
 
     private var monthPrefix: String {
-        let comps = Calendar.current.dateComponents([.year, .month], from: displayedMonth)
-        return String(format: "%04d-%02d-", comps.year ?? 2026, comps.month ?? 1)
+        String(format: "%04d-%02d-", displayedYearMonth.year, displayedYearMonth.month)
     }
 
     private var monthExpenses: [ExpenseRecord] {
@@ -58,14 +109,27 @@ struct SpendView: View {
         monthExpenses.filter { $0.isIncome }.reduce(0) { $0 + $1.amount }
     }
 
-    private var categoryBreakdown: [(category: ExpenseCategory, total: Double)] {
-        var map: [ExpenseCategory: Double] = [:]
+    private var dailySpendPoints: [DailySpendBarPoint] {
+        var bucket = [Int: Double]()
         for item in monthExpenses where !item.isIncome {
-            map[item.category, default: 0] += item.amount
+            let dayPart = item.dayKey.split(separator: "-").last.flatMap { Int($0) }
+            if let d = dayPart {
+                bucket[d, default: 0] += item.amount
+            }
         }
-        return map
-            .map { ($0.key, $0.value) }
-            .sorted { $0.total > $1.total }
+        return (1...daysInDisplayedMonth).map { day in
+            DailySpendBarPoint(
+                day: day,
+                total: bucket[day] ?? 0,
+                isToday: isCurrentMonth && day == currentDayOfMonth
+            )
+        }
+    }
+
+    private var availableFilterCategories: [ExpenseCategory] {
+        var set = Set<ExpenseCategory>()
+        for item in monthExpenses { set.insert(item.category) }
+        return ExpenseCategory.allCases.filter { set.contains($0) }
     }
 
     private var groupedByDay: [(dayKey: String, date: Date, items: [ExpenseRecord], daySpent: Double)] {
@@ -84,61 +148,34 @@ struct SpendView: View {
 
     var body: some View {
         NavigationStack {
-            ZStack(alignment: .bottomTrailing) {
-                ScrollView {
-                    VStack(spacing: NornirTheme.spacingMD) {
-                        if let statusBanner {
-                            spendStatusBannerView(statusBanner)
-                        }
-
-                        monthSummaryCard
-                        if !categoryBreakdown.isEmpty {
-                            categoryFilterStrip
-                        }
-                        transactionsListSection
+            ScrollView {
+                VStack(spacing: NornirTheme.spacingMD) {
+                    monthDashboardCard
+                    spendToolsRow
+                    if let statusBanner {
+                        spendStatusBannerView(statusBanner)
                     }
-                    .padding(.horizontal, NornirTheme.spacingMD)
-                    .padding(.top, 8)
-                    .padding(.bottom, 128)
+                    transactionsListSection
                 }
-                .background(Color(.systemGroupedBackground))
-
-                // Floating Liquid Glass action bar
-                GlassEffectContainer(spacing: 10) {
-                    HStack(spacing: 10) {
-                        Button {
-                            showScreenshotPicker = true
-                        } label: {
-                            Image(systemName: "viewfinder")
-                                .font(.headline)
-                                .foregroundStyle(.primary)
-                                .frame(width: 46, height: 46)
-                        }
-                        .tint(.primary)
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .accessibilityLabel("选支付截图自动记账")
-
-                        Button {
-                            showQuickAdd = true
-                        } label: {
-                            Label("记一笔", systemImage: "plus")
-                                .font(.headline)
-                                .foregroundStyle(.primary)
-                                .padding(.horizontal, 18)
-                                .padding(.vertical, 13)
-                        }
-                        .glassEffect(
-                            .regular.tint(NornirTheme.spendAccent.opacity(0.24)).interactive(),
-                            in: .capsule
-                        )
-                        .accessibilityLabel("智能粘贴或手动记一笔")
-                    }
-                }
-                .padding(.trailing, 20)
-                .padding(.bottom, 16)
+                .padding(.horizontal, NornirTheme.spacingMD)
+                .padding(.top, 8)
+                .padding(.bottom, 36)
             }
+            .background(Color(.systemGroupedBackground))
             .navigationTitle("账单")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        hapticSoftCount += 1
+                        showMonthPicker = true
+                    } label: {
+                        Image(systemName: "calendar")
+                    }
+                    .tint(.primary)
+                    .accessibilityLabel("切换月份")
+                }
+
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(action: onOpenAssistant) {
                         Image(systemName: "sparkles")
@@ -168,96 +205,333 @@ struct SpendView: View {
                 }
             }
             .sheet(isPresented: $showQuickAdd) {
-                QuickAddExpenseSheet()
+                QuickAddExpenseSheet(initialDate: defaultExpenseDateForDisplayedMonth)
             }
             .sheet(isPresented: $showAutomationGuide) {
                 AutomationGuideSheet()
             }
+            .sheet(isPresented: $showMonthPicker) {
+                SpendMonthPickerSheet(displayedMonth: $displayedMonth)
+            }
             .sheet(item: $editingExpense) { record in
                 EditExpenseSheet(expense: record)
             }
-            .sensoryFeedback(.success, trigger: hapticCount)
+            .sensoryFeedback(.impact(flexibility: .soft), trigger: hapticSoftCount)
+            .sensoryFeedback(.success, trigger: hapticSuccessCount)
         }
     }
 
-    // MARK: - Monthly Overview & Category Chart
+    // MARK: - Card A: Editorial Monthly Finance Dashboard (Copilot Money + Apple Card Style)
 
-    private var monthSummaryCard: some View {
+    private var monthDashboardCard: some View {
         let budget = max(100, config.monthlyBudget)
-        let ratio = min(1.0, totalSpent / budget)
+        let remaining = budget - totalSpent
+        let usedRatio = totalSpent / budget
+        let clampedFill = min(1.0, max(0.0, usedRatio))
+        let timePaceRatio = Double(currentDayOfMonth) / Double(max(1, daysInDisplayedMonth))
+        let isAheadOfPace = isCurrentMonth && totalSpent > 0 && usedRatio <= 1.0 && usedRatio > timePaceRatio + 0.05
+        let isOverBudget = totalSpent > budget
+
+        let barColor: Color = {
+            if isOverBudget { return .red }
+            if isAheadOfPace { return .orange }
+            return NornirTheme.spendAccent
+        }()
+
+        let dailyAvgText: String = {
+            if isFutureMonth { return "—" }
+            let elapsedDays = isCurrentMonth ? currentDayOfMonth : daysInDisplayedMonth
+            let avg = totalSpent / Double(max(1, elapsedDays))
+            return "¥\(Int(avg.rounded()).formatted())"
+        }()
+
+        let remainingDaysIncludingToday = max(1, daysInDisplayedMonth - currentDayOfMonth + 1)
+        let dailySafeToSpend = max(0, remaining) / Double(remainingDaysIncludingToday)
 
         return NornirCard {
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Button { shiftMonth(by: -1) } label: {
-                        Image(systemName: "chevron.left").frame(width: 28, height: 28)
+                // Month navigation + budget goal link
+                HStack(spacing: 4) {
+                    Button {
+                        shiftMonth(by: -1)
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
                     .accessibilityLabel("上个月")
 
                     Text(DayKeyFormatter.monthTitle(for: displayedMonth))
-                        .font(.subheadline.weight(.semibold))
+                        .font(.headline)
+                        .monospacedDigit()
 
-                    Button { shiftMonth(by: 1) } label: {
-                        Image(systemName: "chevron.right").frame(width: 28, height: 28)
+                    Button {
+                        shiftMonth(by: 1)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
                     .accessibilityLabel("下个月")
 
                     Spacer()
 
-                    if totalIncome > 0 {
-                        Text("收入 ¥\(formatMoney(totalIncome))")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.green)
+                    Button(action: onOpenBudgetSettings) {
+                        HStack(spacing: 3) {
+                            Text(isPastMonth ? "参考预算 ¥\(Int(budget).formatted())" : "预算 ¥\(Int(budget).formatted())")
+                                .font(.caption.weight(.medium))
+                                .monospacedDigit()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .foregroundStyle(NornirTheme.secondaryLabel)
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // Hero Total Spent
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isCurrentMonth ? "本月支出" : "\(displayedYearMonth.month)月支出")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(NornirTheme.secondaryLabel)
+
+                    HStack(alignment: .lastTextBaseline, spacing: 3) {
+                        Text("¥")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Text(formatMoney(totalSpent))
+                            .font(.system(size: 34, weight: .bold, design: .rounded))
+                            .foregroundStyle(.primary)
                             .monospacedDigit()
                     }
                 }
-                .foregroundStyle(.secondary)
 
-                HStack(alignment: .lastTextBaseline, spacing: 4) {
-                    Text("¥")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Text(formatMoney(totalSpent))
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                    Spacer()
-                    Text("预算 ¥\(Int(budget))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
+                // 3-Column KPI Strip: Remaining Budget | Daily Avg | Income
+                HStack(spacing: 0) {
+                    spendKPIColumn(
+                        label: isOverBudget ? "已超支" : "剩余预算",
+                        value: isOverBudget
+                            ? "¥\(Int(abs(remaining).rounded()).formatted())"
+                            : "¥\(Int(remaining.rounded()).formatted())",
+                        valueColor: isOverBudget ? .red : .primary
+                    )
+
+                    Divider().frame(height: 28).padding(.horizontal, 8)
+
+                    spendKPIColumn(
+                        label: "日均支出",
+                        value: dailyAvgText,
+                        valueColor: .primary
+                    )
+
+                    Divider().frame(height: 28).padding(.horizontal, 8)
+
+                    spendKPIColumn(
+                        label: isCurrentMonth ? "本月收入" : "当月收入",
+                        value: "¥\(Int(totalIncome.rounded()).formatted())",
+                        valueColor: totalIncome > 0 ? NornirTheme.trainAccent : .secondary
+                    )
                 }
 
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(NornirTheme.spendAccent.opacity(0.14))
-                        Capsule()
-                            .fill(totalSpent > budget ? Color.red : NornirTheme.spendAccent)
-                            .frame(width: geo.size.width * ratio)
-                            .animation(NornirMotion.standard(reduceMotion: reduceMotion), value: ratio)
-                    }
-                }
-                .frame(height: 7)
+                // Budget Pace Progress Bar with Today Time-Pace Marker
+                VStack(alignment: .leading, spacing: 6) {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(NornirTheme.spendAccent.opacity(0.14))
+                                .frame(height: 7)
 
-                if !categoryBreakdown.isEmpty {
-                    Chart(categoryBreakdown.prefix(5), id: \.category) { entry in
-                        BarMark(
-                            x: .value("金额", entry.total),
-                            y: .value("分类", entry.category.title)
-                        )
-                        .foregroundStyle(entry.category.tintColor)
-                        .cornerRadius(5)
+                            Capsule()
+                                .fill(barColor)
+                                .frame(width: geo.size.width * clampedFill, height: 7)
+                                .animation(NornirMotion.standard(reduceMotion: reduceMotion), value: clampedFill)
+
+                            if isCurrentMonth {
+                                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                                    .fill(Color(.label).opacity(0.45))
+                                    .frame(width: 2, height: 15)
+                                    .offset(x: max(0, min(geo.size.width - 2, geo.size.width * timePaceRatio - 1)))
+                            }
+                        }
+                        .frame(maxHeight: .infinity, alignment: .center)
                     }
-                    .chartXAxis(.hidden)
-                    .chartYAxis {
-                        AxisMarks(position: .leading) { _ in
-                            AxisValueLabel()
-                                .font(.caption2)
+                    .frame(height: 16)
+
+                    HStack {
+                        let usedPct = String(format: "%.1f%%", usedRatio * 100)
+                        Text(isOverBudget ? "已超预算（\(usedPct)）" : "预算已用 \(usedPct)")
+                            .font(.caption)
+                            .foregroundStyle(isOverBudget ? .red : (isAheadOfPace ? .orange : NornirTheme.secondaryLabel))
+                            .monospacedDigit()
+
+                        Spacer()
+
+                        if isCurrentMonth {
+                            if totalSpent > 0 && remaining > 0 {
+                                Text("剩余每天可用 ¥\(Int(dailySafeToSpend.rounded()).formatted())")
+                                    .font(.caption)
+                                    .foregroundStyle(NornirTheme.secondaryLabel)
+                                    .monospacedDigit()
+                            } else {
+                                Text("本月已过 \(String(format: "%.0f%%", timePaceRatio * 100))")
+                                    .font(.caption)
+                                    .foregroundStyle(NornirTheme.secondaryLabel)
+                                    .monospacedDigit()
+                            }
                         }
                     }
-                    .frame(height: CGFloat(min(5, categoryBreakdown.count)) * 26)
-                    .padding(.top, 4)
+                }
+
+                // Daily Spend Sparkline Bar Chart (shown cleanly when expenses exist)
+                if totalSpent > 0 {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let hoveredDay = selectedChartDay,
+                           let pt = dailySpendPoints.first(where: { $0.day == hoveredDay }) {
+                            Text("\(displayedYearMonth.month)月\(pt.day)日 · 支出 ¥\(formatMoney(pt.total))")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(NornirTheme.spendAccent)
+                                .monospacedDigit()
+                        }
+
+                        Chart(dailySpendPoints) { pt in
+                            BarMark(
+                                x: .value("日", pt.day),
+                                y: .value("支出", pt.total)
+                            )
+                            .foregroundStyle(
+                                (selectedChartDay == pt.day || pt.isToday)
+                                    ? NornirTheme.spendAccent
+                                    : NornirTheme.spendAccent.opacity(0.38)
+                            )
+                            .cornerRadius(2)
+                        }
+                        .chartXSelection(value: $selectedChartDay)
+                        .chartYAxis(.hidden)
+                        .chartXAxis {
+                            AxisMarks(values: [1, 15, daysInDisplayedMonth]) { value in
+                                AxisValueLabel {
+                                    if let d = value.as(Int.self) {
+                                        Text("\(d)日")
+                                            .font(.caption2)
+                                            .foregroundStyle(.tertiary)
+                                            .monospacedDigit()
+                                    }
+                                }
+                            }
+                        }
+                        .frame(height: 54)
+                    }
+                    .padding(.top, 2)
+                }
+
+                // Grounded in-card primary CTA (NO floating glass dock above TabBar!)
+                Button {
+                    hapticSoftCount += 1
+                    showQuickAdd = true
+                } label: {
+                    Label("记一笔", systemImage: "plus")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 24)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .buttonBorderShape(.capsule)
+                .tint(NornirTheme.spendFilledAccent)
+            }
+        }
+    }
+
+    private func spendKPIColumn(label: String, value: String, valueColor: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(NornirTheme.secondaryLabel)
+            Text(value)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(valueColor)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: - Card B: Dual Quick Tools Row (Exact Twin of Train's Templates | Equipment Catalog)
+
+    private var spendToolsRow: some View {
+        HStack(spacing: 12) {
+            Button {
+                hapticSoftCount += 1
+                showScreenshotPicker = true
+            } label: {
+                NornirCard(padding: 14) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "viewfinder")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(NornirTheme.spendAccent)
+                            .frame(width: 32, height: 32)
+                            .background(NornirTheme.spendAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("截图识账")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text("选择支付截图")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+
+                        Spacer(minLength: 2)
+
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
                 }
             }
+            .buttonStyle(.plain)
+
+            Button {
+                hapticSoftCount += 1
+                showAutomationGuide = true
+            } label: {
+                NornirCard(padding: 14) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "bolt.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(NornirTheme.spendAccent)
+                            .frame(width: 32, height: 32)
+                            .background(NornirTheme.spendAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("自动记账")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text("快捷指令配置")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+
+                        Spacer(minLength: 2)
+
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -303,90 +577,108 @@ struct SpendView: View {
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    // MARK: - Category Filter Chips
+    // MARK: - Section C: Transactions Feed with Clean Filter Menu
 
-    private var categoryFilterStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                filterChip(title: "全部", category: nil)
-                ForEach(categoryBreakdown, id: \.category) { entry in
-                    filterChip(title: "\(entry.category.title) ¥\(Int(entry.total))", category: entry.category)
-                }
-            }
-        }
-    }
-
-    private func filterChip(title: String, category: ExpenseCategory?) -> some View {
-        let active = selectedCategoryFilter == category
-        let tint = category?.tintColor ?? NornirTheme.spendAccent
-        return Button {
-            withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
-                selectedCategoryFilter = category
-            }
-        } label: {
-            Text(title)
-                .font(.caption.weight(.medium))
-                .monospacedDigit()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .foregroundStyle(active ? .white : .primary)
-                .background(active ? tint : Color(.secondarySystemGroupedBackground), in: Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: - Transactions Grouped by Day
-
-    @ViewBuilder
     private var transactionsListSection: some View {
-        if groupedByDay.isEmpty {
-            if let activeFilter = selectedCategoryFilter, !monthExpenses.isEmpty {
-                NornirEmptyState(
-                    symbol: activeFilter.symbolName,
-                    tint: activeFilter.tintColor,
-                    title: "「\(activeFilter.title)」分类暂无记录",
-                    subtitle: "切换其他分类或查看本月全部账单。",
-                    actionTitle: "查看全部",
-                    action: {
-                        withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
-                            selectedCategoryFilter = nil
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("账单明细")
+                    .font(.headline)
+
+                Spacer()
+
+                if !monthExpenses.isEmpty {
+                    Menu {
+                        Button {
+                            withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
+                                selectedCategoryFilter = nil
+                            }
+                        } label: {
+                            Label("全部分类", systemImage: selectedCategoryFilter == nil ? "checkmark" : "square.grid.2x2")
                         }
-                    }
-                )
-            } else {
-                NornirEmptyState(
-                    symbol: "creditcard.and.123",
-                    tint: NornirTheme.spendAccent,
-                    title: "本月还没有账单记录",
-                    subtitle: "配置一次快捷指令后，刷 Apple Pay 或付款后敲背两下即可静默入账；也可以点右下角扫支付截图或手动记一笔。",
-                    actionTitle: "查看免手动配置",
-                    action: { showAutomationGuide = true }
-                )
-            }
-        } else {
-            VStack(spacing: 14) {
-                ForEach(groupedByDay, id: \.dayKey) { group in
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(DayKeyFormatter.shortDateTitle(for: group.date))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            if group.daySpent > 0 {
-                                Text("支出 ¥\(formatMoney(group.daySpent))")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
+
+                        Divider()
+
+                        ForEach(availableFilterCategories) { cat in
+                            Button {
+                                withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
+                                    selectedCategoryFilter = cat
+                                }
+                            } label: {
+                                Label(cat.title, systemImage: selectedCategoryFilter == cat ? "checkmark" : cat.symbolName)
                             }
                         }
-                        .padding(.horizontal, 4)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(selectedCategoryFilter?.title ?? "全部")
+                                .font(.subheadline.weight(.medium))
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .foregroundStyle(selectedCategoryFilter != nil ? NornirTheme.spendAccent : .secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                    }
+                }
+            }
+            .padding(.horizontal, 2)
 
-                        NornirCard(padding: 0) {
-                            VStack(spacing: 0) {
-                                ForEach(Array(group.items.enumerated()), id: \.element.id) { idx, item in
-                                    expenseRow(item)
-                                    if idx < group.items.count - 1 {
-                                        Divider().padding(.leading, 56)
+            if groupedByDay.isEmpty {
+                if let activeFilter = selectedCategoryFilter, !monthExpenses.isEmpty {
+                    NornirCard(padding: 16) {
+                        HStack {
+                            Text("暂无「\(activeFilter.title)」分类记录")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("查看全部") {
+                                withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
+                                    selectedCategoryFilter = nil
+                                }
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(NornirTheme.spendAccent)
+                            .buttonStyle(.plain)
+                        }
+                    }
+                } else {
+                    NornirCard(padding: 18) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(isCurrentMonth ? "本月暂无账单" : "\(displayedYearMonth.month)月暂无账单")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text("点上方「记一笔」、截图识账，或配置快捷指令自动记账。")
+                                .font(.caption)
+                                .foregroundStyle(NornirTheme.secondaryLabel)
+                        }
+                    }
+                }
+            } else {
+                VStack(spacing: 14) {
+                    ForEach(groupedByDay, id: \.dayKey) { group in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(DayKeyFormatter.shortDateTitle(for: group.date))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                if group.daySpent > 0 {
+                                    Text("支出 ¥\(formatMoney(group.daySpent))")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                }
+                            }
+                            .padding(.horizontal, 4)
+
+                            NornirCard(padding: 0) {
+                                VStack(spacing: 0) {
+                                    ForEach(Array(group.items.enumerated()), id: \.element.id) { idx, item in
+                                        expenseRow(item)
+                                        if idx < group.items.count - 1 {
+                                            Divider().padding(.leading, 62)
+                                        }
                                     }
                                 }
                             }
@@ -416,8 +708,6 @@ struct SpendView: View {
                     HStack(spacing: 6) {
                         Text(item.category.title)
                         Text("·")
-                        Text(item.source.title)
-                        Text("·")
                         Text(DayKeyFormatter.timeString(for: item.occurredAt))
                             .monospacedDigit()
                     }
@@ -429,11 +719,12 @@ struct SpendView: View {
 
                 Text("\(item.isIncome ? "+" : "-")¥\(formatMoney(item.amount))")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(item.isIncome ? .green : .primary)
+                    .foregroundStyle(item.isIncome ? NornirTheme.trainAccent : .primary)
                     .monospacedDigit()
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
+            .frame(minHeight: 62)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -458,22 +749,92 @@ struct SpendView: View {
             return
         }
         let (record, isDup) = ExpenseParserService.saveParsedExpense(parsed, in: modelContext)
-        hapticCount += 1
+        hapticSuccessCount += 1
         statusBanner = isDup
             ? SpendStatusBannerData(tone: .warning, message: "检测到 5 分钟内重复交易，已跳过：\(record.merchant)")
             : SpendStatusBannerData(tone: .success, message: "截屏识别成功：\(record.merchant) ¥\(formatMoney(record.amount))（\(record.category.title)）")
     }
 
     private func shiftMonth(by offset: Int) {
-        if let shifted = Calendar.current.date(byAdding: .month, value: offset, to: displayedMonth) {
+        if let shifted = calendar.date(byAdding: .month, value: offset, to: displayedMonth) {
             withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
                 displayedMonth = shifted
                 selectedCategoryFilter = nil
+                selectedChartDay = nil
             }
+            hapticSoftCount += 1
         }
     }
 
     private func formatMoney(_ value: Double) -> String {
         String(format: "%.2f", value)
+    }
+}
+
+private struct SpendMonthPickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var displayedMonth: Date
+
+    @State private var selectedYear: Int = 2026
+    @State private var selectedMonth: Int = 12
+
+    private var years: [Int] {
+        let cur = Calendar.current.component(.year, from: Date())
+        return Array((cur - 4)...(cur + 1))
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                HStack(spacing: 0) {
+                    Picker("年份", selection: $selectedYear) {
+                        ForEach(years, id: \.self) { yr in
+                            Text("\(yr)年").tag(yr)
+                        }
+                    }
+                    .pickerStyle(.wheel)
+
+                    Picker("月份", selection: $selectedMonth) {
+                        ForEach(1...12, id: \.self) { mo in
+                            Text("\(mo)月").tag(mo)
+                        }
+                    }
+                    .pickerStyle(.wheel)
+                }
+                .padding(.horizontal, 16)
+
+                Spacer(minLength: 0)
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("选择账单月份")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("回到本月") {
+                        displayedMonth = Date()
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("确定") {
+                        var comps = DateComponents()
+                        comps.year = selectedYear
+                        comps.month = selectedMonth
+                        comps.day = 1
+                        if let date = Calendar.current.date(from: comps) {
+                            displayedMonth = date
+                        }
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear {
+                let comps = Calendar.current.dateComponents([.year, .month], from: displayedMonth)
+                selectedYear = comps.year ?? 2026
+                selectedMonth = comps.month ?? 1
+            }
+        }
+        .presentationDetents([.height(300)])
+        .presentationDragIndicator(.visible)
     }
 }

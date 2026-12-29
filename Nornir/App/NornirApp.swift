@@ -18,9 +18,11 @@ struct NornirApp: App {
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .background:
+                WidgetSyncService.publishSnapshot(in: NornirModelContainer.shared.mainContext)
                 NornirLogStore.shared.recordAppDidEnterBackground()
             case .active:
                 NornirLogStore.shared.recordAppWillEnterForeground()
+                WidgetSyncService.reconcileAndPublish(in: NornirModelContainer.shared.mainContext)
             default:
                 break
             }

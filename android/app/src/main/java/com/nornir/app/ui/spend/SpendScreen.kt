@@ -6,9 +6,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,29 +18,35 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -50,7 +56,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -63,6 +68,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -80,19 +88,17 @@ import com.nornir.app.system.LocalOcrService
 import com.nornir.app.system.PaymentNotificationListener
 import com.nornir.app.ui.theme.NornirCard
 import com.nornir.app.ui.theme.NornirColors
-import com.nornir.app.ui.theme.NornirEmptyState
-import com.nornir.app.ui.theme.NornirFloatingCircleButton
-import com.nornir.app.ui.theme.NornirFloatingPill
 import com.nornir.app.ui.theme.NornirIcons
 import com.nornir.app.ui.theme.tabular
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.YearMonth
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 private enum class SpendStatusTone {
     LOADING,
@@ -119,6 +125,7 @@ fun SpendScreen(
     selectedDate: LocalDate,
     onOpenAssistant: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenBudgetSettings: () -> Unit = onOpenSettings,
     incomingScreenshotUri: Uri? = null,
     onConsumeIncomingScreenshot: () -> Unit = {},
     incomingSharedText: String? = null,
@@ -138,10 +145,16 @@ fun SpendScreen(
 
     var displayedMonth by remember { mutableStateOf(YearMonth.from(selectedDate)) }
     var selectedCategoryFilter by remember { mutableStateOf<ExpenseCategory?>(null) }
+    var showFilterMenu by remember { mutableStateOf(false) }
+    var showMonthPicker by remember { mutableStateOf(false) }
     var showQuickAdd by remember { mutableStateOf(false) }
     var showAutomationGuide by remember { mutableStateOf(false) }
     var editingExpenseId by remember { mutableStateOf<String?>(null) }
     var statusBanner by remember { mutableStateOf<SpendStatusBannerData?>(null) }
+
+    val listenerActive = remember(config.autoNotificationBookkeeping) {
+        config.autoNotificationBookkeeping && PaymentNotificationListener.isNotificationAccessEnabled(context)
+    }
 
     fun parseScreenshotUri(uri: Uri) {
         scope.launch {
@@ -154,9 +167,7 @@ fun SpendScreen(
                     aiConfig = config.aiSnapshot,
                     allowRemoteAIFallback = config.hasAcceptedConsent(AIConsentPurpose.EXPENSE_TEXT)
                 )
-            } else {
-                null
-            }
+            } else null
             if (parsed == null) {
                 statusBanner = SpendStatusBannerData(SpendStatusTone.ERROR, "未在图片中识别到有效金额，请换一张完整支付截图。")
                 return@launch
@@ -177,7 +188,6 @@ fun SpendScreen(
         if (uri != null) parseScreenshotUri(uri)
     }
 
-    // Handle external intents (Share screenshot, Share text, Quick Settings Tile, App Shortcut)
     LaunchedEffect(incomingScreenshotUri) {
         if (incomingScreenshotUri != null) {
             parseScreenshotUri(incomingScreenshotUri)
@@ -240,14 +250,21 @@ fun SpendScreen(
     val totalIncome = remember(monthExpenses) {
         monthExpenses.filter { it.isIncome }.sumOf { it.amount }
     }
-    val categoryBreakdown = remember(monthExpenses) {
-        val map = mutableMapOf<ExpenseCategory, Double>()
+    val availableCategories = remember(monthExpenses) {
+        val set = monthExpenses.map { it.category }.toSet()
+        ExpenseCategory.entries.filter { it in set }
+    }
+    val dailyTotals = remember(monthExpenses, displayedMonth) {
+        val arr = DoubleArray(displayedMonth.lengthOfMonth())
         for (item in monthExpenses) {
             if (!item.isIncome) {
-                map[item.category] = (map[item.category] ?: 0.0) + item.amount
+                val day = item.dayKey.substringAfterLast("-").toIntOrNull()
+                if (day != null && day in 1..arr.size) {
+                    arr[day - 1] += item.amount
+                }
             }
         }
-        map.entries.sortedByDescending { it.value }.map { it.key to it.value }
+        arr.toList()
     }
     val groupedByDay = remember(filteredMonthExpenses) {
         val order = mutableListOf<String>()
@@ -273,6 +290,15 @@ fun SpendScreen(
             CenterAlignedTopAppBar(
                 title = { Text("账单", fontWeight = FontWeight.Bold) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                navigationIcon = {
+                    IconButton(onClick = { showMonthPicker = true }) {
+                        Icon(
+                            Icons.Rounded.CalendarMonth,
+                            contentDescription = "切换月份",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                },
                 actions = {
                     IconButton(onClick = onOpenAssistant) {
                         Icon(
@@ -292,169 +318,144 @@ fun SpendScreen(
             )
         }
     ) { innerPadding ->
-        Box(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(innerPadding),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 112.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                statusBanner?.let { banner ->
-                    item(key = "status_banner") {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier.fillMaxWidth()
+            // Card A: Monthly Finance Dashboard (Copilot Money + Apple Card Style)
+            item(key = "month_dashboard") {
+                MonthFinanceDashboardCard(
+                    displayedMonth = displayedMonth,
+                    totalSpent = totalSpent,
+                    totalIncome = totalIncome,
+                    monthlyBudget = config.monthlyBudget,
+                    dailyTotals = dailyTotals,
+                    onShiftMonth = { delta ->
+                        displayedMonth = displayedMonth.plusMonths(delta.toLong())
+                        selectedCategoryFilter = null
+                    },
+                    onOpenBudgetSettings = onOpenBudgetSettings,
+                    onQuickAdd = { showQuickAdd = true }
+                )
+            }
+
+            // Card B: Dual Quick Tools Row (Twin of Train's Templates | Equipment Catalog)
+            item(key = "spend_tools_row") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    NornirCard(
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(14.dp),
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            screenshotPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .background(NornirColors.SpendAccent.copy(alpha = 0.12f), RoundedCornerShape(9.dp)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                when (banner.tone) {
-                                    SpendStatusTone.LOADING -> CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = NornirColors.SpendAccent
-                                    )
-                                    SpendStatusTone.SUCCESS -> Icon(
-                                        Icons.Rounded.CheckCircle,
-                                        contentDescription = null,
-                                        tint = NornirColors.TrainAccent,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    SpendStatusTone.WARNING -> Icon(
-                                        Icons.Rounded.WarningAmber,
-                                        contentDescription = null,
-                                        tint = NornirColors.Amber,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    SpendStatusTone.ERROR -> Icon(
-                                        Icons.Rounded.Error,
-                                        contentDescription = null,
-                                        tint = NornirColors.Coral,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Text(
-                                    banner.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.weight(1f)
+                                Icon(
+                                    Icons.Rounded.DocumentScanner,
+                                    contentDescription = null,
+                                    tint = NornirColors.SpendAccent,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                if (banner.tone != SpendStatusTone.LOADING) {
-                                    IconButton(
-                                        onClick = { statusBanner = null },
-                                        modifier = Modifier.size(22.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "关闭提示", modifier = Modifier.size(14.dp))
-                                    }
-                                }
                             }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("截图识账", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Text("选择支付截图", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    NornirCard(
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(14.dp),
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showAutomationGuide = true
+                        }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .background(NornirColors.SpendAccent.copy(alpha = 0.12f), RoundedCornerShape(9.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Bolt,
+                                    contentDescription = null,
+                                    tint = NornirColors.SpendAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("自动记账", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Text(
+                                    if (listenerActive) "监听中" else "支付通知配置",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (listenerActive) NornirColors.TrainAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
                 }
+            }
 
-                item(key = "month_summary") {
-                    MonthSummaryCard(
-                        displayedMonth = displayedMonth,
-                        totalSpent = totalSpent,
-                        totalIncome = totalIncome,
-                        monthlyBudget = config.monthlyBudget,
-                        categoryBreakdown = categoryBreakdown,
-                        onShiftMonth = { delta ->
-                            displayedMonth = displayedMonth.plusMonths(delta.toLong())
-                            selectedCategoryFilter = null
-                        }
-                    )
-                }
-
-                if (categoryBreakdown.isNotEmpty()) {
-                    item(key = "cat_filter") {
+            // Semantic OCR / Share Feedback Banner
+            statusBanner?.let { banner ->
+                item(key = "status_banner") {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            SpendFilterChip(
-                                title = "全部",
-                                activeColor = NornirColors.SpendAccent,
-                                selected = selectedCategoryFilter == null,
-                                onClick = { selectedCategoryFilter = null }
-                            )
-                            categoryBreakdown.forEach { (cat, total) ->
-                                SpendFilterChip(
-                                    title = "${cat.title} ¥${total.toInt()}",
-                                    activeColor = NornirColors.expenseCategoryColor(cat),
-                                    selected = selectedCategoryFilter == cat,
-                                    onClick = { selectedCategoryFilter = cat }
-                                )
+                            when (banner.tone) {
+                                SpendStatusTone.LOADING -> CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = NornirColors.SpendAccent)
+                                SpendStatusTone.SUCCESS -> Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = NornirColors.TrainAccent, modifier = Modifier.size(18.dp))
+                                SpendStatusTone.WARNING -> Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = NornirColors.Amber, modifier = Modifier.size(18.dp))
+                                SpendStatusTone.ERROR -> Icon(Icons.Rounded.Error, contentDescription = null, tint = NornirColors.Coral, modifier = Modifier.size(18.dp))
                             }
-                        }
-                    }
-                }
-
-                if (groupedByDay.isEmpty()) {
-                    item(key = "empty") {
-                        val activeFilter = selectedCategoryFilter
-                        if (activeFilter != null && monthExpenses.isNotEmpty()) {
-                            NornirEmptyState(
-                                icon = NornirIcons.expenseCategory(activeFilter),
-                                tint = NornirColors.expenseCategoryColor(activeFilter),
-                                title = "「${activeFilter.title}」分类暂无记录",
-                                subtitle = "切换其他分类或查看本月全部账单。",
-                                actionTitle = "查看全部",
-                                onAction = { selectedCategoryFilter = null }
-                            )
-                        } else {
-                            NornirEmptyState(
-                                icon = Icons.Rounded.CreditCard,
-                                tint = NornirColors.SpendAccent,
-                                title = "本月还没有账单记录",
-                                subtitle = "开启通知自动记账后，微信/支付宝/银行扣款即可静默入账；也可以点右下角扫支付截图或手动记一笔。",
-                                actionTitle = "查看免手动配置",
-                                onAction = { showAutomationGuide = true }
-                            )
-                        }
-                    }
-                } else {
-                    items(groupedByDay, key = { it.dayKey }) { group ->
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 4.dp)
-                            ) {
-                                Text(
-                                    DayKeyFormatter.shortDateTitle(group.date),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.weight(1f))
-                                if (group.daySpent > 0.0) {
-                                    Text(
-                                        "支出 ¥${formatMoney(group.daySpent)}",
-                                        style = MaterialTheme.typography.labelMedium.tabular(),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            NornirCard(contentPadding = PaddingValues(0.dp)) {
-                                group.items.forEachIndexed { idx, item ->
-                                    ExpenseRow(
-                                        item = item,
-                                        onClick = { editingExpenseId = item.id }
-                                    )
-                                    if (idx < group.items.lastIndex) {
-                                        HorizontalDivider(
-                                            modifier = Modifier.padding(start = 60.dp),
-                                            color = MaterialTheme.colorScheme.outlineVariant
-                                        )
-                                    }
+                            Text(banner.message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            if (banner.tone != SpendStatusTone.LOADING) {
+                                IconButton(onClick = { statusBanner = null }, modifier = Modifier.size(22.dp)) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "关闭提示", modifier = Modifier.size(14.dp))
                                 }
                             }
                         }
@@ -462,35 +463,184 @@ fun SpendScreen(
                 }
             }
 
-            // Floating bottom-right action bar
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 20.dp, bottom = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                NornirFloatingCircleButton(
-                    icon = Icons.Rounded.DocumentScanner,
-                    contentDescription = "选支付截图自动记账",
-                    onClick = {
-                        screenshotPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
+            // Section C Header: Transactions + Clean Dropdown Filter
+            item(key = "tx_header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("账单明细", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    if (monthExpenses.isNotEmpty()) {
+                        Box {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { showFilterMenu = true }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        selectedCategoryFilter?.title ?: "全部",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (selectedCategoryFilter != null) NornirColors.SpendAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Icon(
+                                        Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "筛选分类",
+                                        tint = if (selectedCategoryFilter != null) NornirColors.SpendAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(expanded = showFilterMenu, onDismissRequest = { showFilterMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("全部分类") },
+                                    onClick = { showFilterMenu = false; selectedCategoryFilter = null }
+                                )
+                                availableCategories.forEach { cat ->
+                                    DropdownMenuItem(
+                                        text = { Text(cat.title) },
+                                        onClick = { showFilterMenu = false; selectedCategoryFilter = cat }
+                                    )
+                                }
+                            }
+                        }
                     }
-                )
-                NornirFloatingPill(
-                    label = "记一笔",
-                    icon = Icons.Rounded.Add,
-                    tint = NornirColors.SpendAccent,
-                    onClick = { showQuickAdd = true }
-                )
+                }
+            }
+
+            if (groupedByDay.isEmpty()) {
+                item(key = "empty") {
+                    val activeFilter = selectedCategoryFilter
+                    if (activeFilter != null && monthExpenses.isNotEmpty()) {
+                        NornirCard(contentPadding = PaddingValues(16.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "暂无「${activeFilter.title}」分类记录",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = { selectedCategoryFilter = null }) {
+                                    Text("查看全部", color = NornirColors.SpendAccent, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    } else {
+                        val isCurrentDisplayMonth = displayedMonth == YearMonth.now()
+                        NornirCard(contentPadding = PaddingValues(16.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    if (isCurrentDisplayMonth) "本月暂无账单" else "${displayedMonth.monthValue}月暂无账单",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    "点上方「记一笔」、截图识账，或开启通知栏自动记账。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                items(groupedByDay, key = { it.dayKey }) { group ->
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp)
+                        ) {
+                            Text(
+                                DayKeyFormatter.shortDateTitle(group.date),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.weight(1f))
+                            if (group.daySpent > 0.0) {
+                                Text(
+                                    "支出 ¥${formatMoney(group.daySpent)}",
+                                    style = MaterialTheme.typography.labelMedium.tabular(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        NornirCard(contentPadding = PaddingValues(0.dp)) {
+                            group.items.forEachIndexed { idx, item ->
+                                ExpenseRow(
+                                    item = item,
+                                    onClick = { editingExpenseId = item.id }
+                                )
+                                if (idx < group.items.lastIndex) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(start = 62.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
+    if (showMonthPicker) {
+        AlertDialog(
+            onDismissRequest = { showMonthPicker = false },
+            title = { Text("切换账单月份") },
+            text = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(onClick = {
+                        displayedMonth = displayedMonth.minusMonths(1)
+                        selectedCategoryFilter = null
+                    }) { Icon(Icons.Rounded.ChevronLeft, contentDescription = "上个月") }
+                    Text(
+                        DayKeyFormatter.monthTitle(displayedMonth),
+                        style = MaterialTheme.typography.titleMedium.tabular(),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    IconButton(onClick = {
+                        displayedMonth = displayedMonth.plusMonths(1)
+                        selectedCategoryFilter = null
+                    }) { Icon(Icons.Rounded.ChevronRight, contentDescription = "下个月") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showMonthPicker = false }) { Text("完成") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    displayedMonth = YearMonth.now()
+                    selectedCategoryFilter = null
+                    showMonthPicker = false
+                }) { Text("回到本月") }
+            }
+        )
+    }
+
     if (showQuickAdd) {
-        QuickAddExpenseSheet(onDismiss = { showQuickAdd = false })
+        val nowYm = YearMonth.now()
+        val defaultMillis = when {
+            displayedMonth == nowYm -> System.currentTimeMillis()
+            displayedMonth.isBefore(nowYm) -> DayKeyFormatter.combineDateWithCurrentTime(displayedMonth.atEndOfMonth())
+            else -> DayKeyFormatter.combineDateWithCurrentTime(displayedMonth.atDay(1))
+        }
+        QuickAddExpenseSheet(
+            initialOccurredAtMillis = defaultMillis,
+            onDismiss = { showQuickAdd = false }
+        )
     }
 
     if (showAutomationGuide) {
@@ -507,162 +657,268 @@ fun SpendScreen(
 }
 
 @Composable
-private fun MonthSummaryCard(
+private fun MonthFinanceDashboardCard(
     displayedMonth: YearMonth,
     totalSpent: Double,
     totalIncome: Double,
     monthlyBudget: Double,
-    categoryBreakdown: List<Pair<ExpenseCategory, Double>>,
-    onShiftMonth: (Int) -> Unit
+    dailyTotals: List<Double>,
+    onShiftMonth: (Int) -> Unit,
+    onOpenBudgetSettings: () -> Unit,
+    onQuickAdd: () -> Unit
 ) {
+    val currentYm = remember { YearMonth.now() }
+    val isCurrentMonth = displayedMonth == currentYm
+    val isPastMonth = displayedMonth.isBefore(currentYm)
+    val isFutureMonth = displayedMonth.isAfter(currentYm)
+    val daysInMonth = displayedMonth.lengthOfMonth()
+    val todayDayOfMonth = remember(currentYm) { LocalDate.now().dayOfMonth }.coerceIn(1, daysInMonth)
+
     val budget = max(100.0, monthlyBudget)
-    val ratio by animateFloatAsState(
-        targetValue = min(1.0, totalSpent / budget).toFloat(),
+    val remaining = budget - totalSpent
+    val usedRatio = totalSpent / budget
+    val timePaceRatio = todayDayOfMonth.toDouble() / daysInMonth.toDouble()
+    val isOverBudget = totalSpent > budget
+    val isAheadOfPace = isCurrentMonth && totalSpent > 0.0 && !isOverBudget && usedRatio > timePaceRatio + 0.05
+
+    val barFill by animateFloatAsState(
+        targetValue = min(1.0, max(0.0, usedRatio)).toFloat(),
         animationSpec = spring(dampingRatio = 0.9f, stiffness = 300f),
         label = "budgetBar"
     )
+    val barColor = when {
+        isOverBudget -> NornirColors.Coral
+        isAheadOfPace -> NornirColors.Amber
+        else -> NornirColors.SpendAccent
+    }
+    val intFmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
+
+    val dailyAvgText = if (isFutureMonth) {
+        "—"
+    } else {
+        val elapsed = if (isCurrentMonth) todayDayOfMonth else daysInMonth
+        "¥${intFmt.format((totalSpent / max(1, elapsed)).roundToInt())}"
+    }
+    val remainingDaysInclToday = max(1, daysInMonth - todayDayOfMonth + 1)
+    val dailySafeToSpend = max(0.0, remaining) / remainingDaysInclToday.toDouble()
 
     NornirCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = { onShiftMonth(-1) }, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Rounded.ChevronLeft, contentDescription = "上个月", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Text(
-                DayKeyFormatter.monthTitle(displayedMonth),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            IconButton(onClick = { onShiftMonth(1) }, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Rounded.ChevronRight, contentDescription = "下个月", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Spacer(Modifier.weight(1f))
-            if (totalIncome > 0.0) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { onShiftMonth(-1) }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "上个月", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Text(
-                    "收入 ¥${formatMoney(totalIncome)}",
-                    style = MaterialTheme.typography.labelMedium.tabular(),
-                    fontWeight = FontWeight.Medium,
-                    color = NornirColors.TrainAccent
+                    DayKeyFormatter.monthTitle(displayedMonth),
+                    style = MaterialTheme.typography.titleMedium.tabular(),
+                    fontWeight = FontWeight.SemiBold
+                )
+                IconButton(onClick = { onShiftMonth(1) }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = "下个月", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.weight(1f))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onOpenBudgetSettings)
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (isPastMonth) "参考预算 ¥${intFmt.format(budget.toInt())}" else "预算 ¥${intFmt.format(budget.toInt())}",
+                        style = MaterialTheme.typography.labelMedium.tabular(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = "设置月预算",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    if (isCurrentMonth) "本月支出" else "${displayedMonth.monthValue}月支出",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        "¥",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        formatMoney(totalSpent),
+                        style = MaterialTheme.typography.displaySmall.tabular(),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            // 3-Column KPI Strip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SpendKpiColumn(
+                    label = if (isOverBudget) "已超支" else "剩余预算",
+                    value = "¥${intFmt.format(abs(remaining).roundToInt())}",
+                    color = if (isOverBudget) NornirColors.Coral else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(Modifier.padding(horizontal = 8.dp).width(1.dp).height(26.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                SpendKpiColumn(
+                    label = "日均支出",
+                    value = dailyAvgText,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(Modifier.padding(horizontal = 8.dp).width(1.dp).height(26.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                SpendKpiColumn(
+                    label = if (isCurrentMonth) "本月收入" else "当月收入",
+                    value = "¥${intFmt.format(totalIncome.roundToInt())}",
+                    color = if (totalIncome > 0.0) NornirColors.TrainAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
                 )
             }
-        }
 
-        Spacer(Modifier.height(6.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Bottom
-        ) {
-            Text(
-                "¥",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 4.dp)
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(
-                formatMoney(totalSpent),
-                style = MaterialTheme.typography.displaySmall.tabular(),
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                "预算 ¥${budget.toInt()}",
-                style = MaterialTheme.typography.labelMedium.tabular(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 6.dp)
-            )
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(7.dp)
-                .clip(CircleShape)
-                .background(NornirColors.SpendAccent.copy(alpha = 0.14f))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(ratio)
-                    .height(7.dp)
-                    .clip(CircleShape)
-                    .background(if (totalSpent > budget) NornirColors.Coral else NornirColors.SpendAccent)
-            )
-        }
-
-        val top5 = categoryBreakdown.take(5)
-        if (top5.isNotEmpty()) {
-            val maxCat = top5.maxOf { it.second }.coerceAtLeast(1.0)
-            Spacer(Modifier.height(14.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                top5.forEach { (cat, amount) ->
-                    val barRatio = (amount / maxCat).toFloat().coerceIn(0.05f, 1f)
-                    val color = NornirColors.expenseCategoryColor(cat)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            cat.title,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.width(52.dp),
-                            maxLines = 1
+            // Budget Pace Bar + Today Time Marker
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val markerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(16.dp)
+                ) {
+                    val trackHeight = 7.dp.toPx()
+                    val trackTop = (size.height - trackHeight) / 2f
+                    val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+                    drawRoundRect(
+                        color = NornirColors.SpendAccent.copy(alpha = 0.14f),
+                        topLeft = Offset(0f, trackTop),
+                        size = Size(size.width, trackHeight),
+                        cornerRadius = radius
+                    )
+                    if (barFill > 0f) {
+                        drawRoundRect(
+                            color = barColor,
+                            topLeft = Offset(0f, trackTop),
+                            size = Size(size.width * barFill, trackHeight),
+                            cornerRadius = radius
                         )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(color.copy(alpha = 0.10f))
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(barRatio)
-                                    .height(10.dp)
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(color)
-                            )
+                    }
+                    if (isCurrentMonth) {
+                        val markerW = 2.dp.toPx()
+                        val markerX = (size.width * timePaceRatio.toFloat() - markerW / 2f).coerceIn(0f, size.width - markerW)
+                        drawRoundRect(
+                            color = markerColor,
+                            topLeft = Offset(markerX, 0.5.dp.toPx()),
+                            size = Size(markerW, size.height - 1.dp.toPx()),
+                            cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+                        )
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    val pctText = String.format(Locale.US, "%.1f%%", usedRatio * 100.0)
+                    Text(
+                        if (isOverBudget) "已超预算（$pctText）" else "预算已用 $pctText",
+                        style = MaterialTheme.typography.labelSmall.tabular(),
+                        color = when {
+                            isOverBudget -> NornirColors.Coral
+                            isAheadOfPace -> NornirColors.Amber
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (isCurrentMonth) {
                         Text(
-                            "¥${amount.toInt()}",
+                            if (totalSpent > 0.0 && remaining > 0.0) {
+                                "剩余每天可用 ¥${intFmt.format(dailySafeToSpend.roundToInt())}"
+                            } else {
+                                "本月已过 ${String.format(Locale.US, "%.0f%%", timePaceRatio * 100.0)}"
+                            },
                             style = MaterialTheme.typography.labelSmall.tabular(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             }
+
+            // Compact Daily Spend Bar Chart (auto-hidden when 0 expenses)
+            if (totalSpent > 0.0 && dailyTotals.isNotEmpty()) {
+                val maxDay = dailyTotals.maxOrNull()?.coerceAtLeast(1.0) ?: 1.0
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                    ) {
+                        val n = dailyTotals.size
+                        val gap = 2.dp.toPx()
+                        val barW = ((size.width - gap * (n - 1)) / n).coerceAtLeast(2f)
+                        dailyTotals.forEachIndexed { i, amount ->
+                            val ratio = (amount / maxDay).toFloat().coerceIn(0f, 1f)
+                            val barH = if (amount > 0.0) max(3.dp.toPx(), size.height * ratio) else 1.5.dp.toPx()
+                            val x = i * (barW + gap)
+                            val isTodayBar = isCurrentMonth && (i + 1) == todayDayOfMonth
+                            drawRoundRect(
+                                color = when {
+                                    amount <= 0.0 -> NornirColors.SpendAccent.copy(alpha = 0.10f)
+                                    isTodayBar -> NornirColors.SpendAccent
+                                    else -> NornirColors.SpendAccent.copy(alpha = 0.40f)
+                                },
+                                topLeft = Offset(x, size.height - barH),
+                                size = Size(barW, barH),
+                                cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                            )
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("1日", style = MaterialTheme.typography.labelSmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("15日", style = MaterialTheme.typography.labelSmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${daysInMonth}日", style = MaterialTheme.typography.labelSmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+
+            // Grounded primary CTA inside card
+            Button(
+                onClick = onQuickAdd,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = NornirColors.SpendAccent, contentColor = Color.White),
+                modifier = Modifier.fillMaxWidth().height(50.dp)
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("记一笔", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
 
 @Composable
-private fun SpendFilterChip(
-    title: String,
-    activeColor: Color,
-    selected: Boolean,
-    onClick: () -> Unit
+private fun SpendKpiColumn(
+    label: String,
+    value: String,
+    color: Color,
+    modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = CircleShape,
-        color = if (selected) activeColor else MaterialTheme.colorScheme.surface,
-        modifier = Modifier
-            .clip(CircleShape)
-            .clickable(onClick = onClick)
-    ) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
-            title,
-            style = MaterialTheme.typography.labelMedium.tabular(),
-            fontWeight = FontWeight.Medium,
-            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+            value,
+            style = MaterialTheme.typography.titleSmall.tabular(),
+            fontWeight = FontWeight.SemiBold,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -676,6 +932,7 @@ private fun ExpenseRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 62.dp)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -703,7 +960,7 @@ private fun ExpenseRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                "${item.category.title} · ${item.source.title} · ${DayKeyFormatter.timeString(item.occurredAt)}",
+                "${item.category.title} · ${DayKeyFormatter.timeString(item.occurredAt)}",
                 style = MaterialTheme.typography.labelSmall.tabular(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

@@ -333,6 +333,7 @@ struct ActiveWorkoutSessionSheet: View {
                     ensureSessionStarted()
                     restTimer.restore(endDate: session.restEndsAt)
                     loadBlocksFromSession()
+                    WidgetSyncService.publishSnapshot(in: modelContext)
                     if openPickerOnAppear && blocks.isEmpty {
                         showAddExercisePicker = true
                     }
@@ -438,6 +439,7 @@ struct ActiveWorkoutSessionSheet: View {
                                     restTimer.start(seconds: sec)
                                     session.restEndsAt = restTimer.endDate
                                     try? modelContext.save()
+                                    WidgetSyncService.publishSnapshot(in: modelContext)
                                 } label: {
                                     HStack {
                                         Text("\(sec) 秒")
@@ -452,6 +454,7 @@ struct ActiveWorkoutSessionSheet: View {
                             restTimer.start()
                             session.restEndsAt = restTimer.endDate
                             try? modelContext.save()
+                            WidgetSyncService.publishSnapshot(in: modelContext)
                         } label: {
                             Label("开始休息计时", systemImage: "timer")
                         }
@@ -808,6 +811,7 @@ struct ActiveWorkoutSessionSheet: View {
                     session.restEndsAt = newEndDate
                     session.updatedAt = Date()
                     try? modelContext.save()
+                    WidgetSyncService.publishSnapshot(in: modelContext)
                 }
                 .padding(.horizontal, NornirTheme.spacingMD)
             }
@@ -1097,6 +1101,16 @@ struct ActiveWorkoutSessionSheet: View {
             session.restEndsAt = restTimer.endDate
             try? modelContext.save()
         }
+
+        // Sync mid-session progress to Apple Calendar & Home Screen Widget immediately
+        WidgetSyncService.publishSnapshot(in: modelContext)
+        let freshLogs = (try? modelContext.fetch(FetchDescriptor<WorkoutSetLog>())) ?? (allLogs + [newLog])
+        let dayLogs = freshLogs.filter { $0.dayKey == session.dayKey }
+        let day = sessionDate
+        let title = session.title.isEmpty ? nil : session.title
+        Task {
+            await CalendarSyncService.shared.syncWorkoutDay(day: day, logs: dayLogs, sessionTitle: title)
+        }
     }
 
     private func updatePersistedSet(blockIdx: Int, rowIdx: Int) {
@@ -1161,11 +1175,20 @@ struct ActiveWorkoutSessionSheet: View {
         restTimer.stop()
         try? modelContext.save()
         completedTick += 1
+        WidgetSyncService.publishSnapshot(in: modelContext)
 
-        let dayLogs = allLogs.filter { $0.dayKey == session.dayKey }
+        let freshLogs = (try? modelContext.fetch(FetchDescriptor<WorkoutSetLog>())) ?? allLogs
+        let dayLogs = freshLogs.filter { $0.dayKey == session.dayKey }
         let day = sessionDate
+        let title = session.title.isEmpty ? nil : session.title
+        let duration = session.durationSeconds
         Task {
-            await CalendarSyncService.shared.syncWorkoutDay(day: day, logs: dayLogs)
+            await CalendarSyncService.shared.syncWorkoutDay(
+                day: day,
+                logs: dayLogs,
+                sessionTitle: title,
+                durationSeconds: duration
+            )
         }
         onFinished?()
         dismiss()
@@ -1180,6 +1203,7 @@ struct ActiveWorkoutSessionSheet: View {
         session.updatedAt = Date()
         restTimer.stop()
         try? modelContext.save()
+        WidgetSyncService.publishSnapshot(in: modelContext)
         dismiss()
     }
 
@@ -1540,9 +1564,17 @@ struct CompletedWorkoutEditorSheet: View {
         savedTick += 1
 
         if let dayDate = DayKeyFormatter.date(from: session.dayKey) {
-            let dayLogs = allLogs.filter { $0.dayKey == session.dayKey }
+            let freshLogs = (try? modelContext.fetch(FetchDescriptor<WorkoutSetLog>())) ?? allLogs
+            let dayLogs = freshLogs.filter { $0.dayKey == session.dayKey }
+            let title = session.title.isEmpty ? nil : session.title
+            let duration = session.durationSeconds
             Task {
-                await CalendarSyncService.shared.syncWorkoutDay(day: dayDate, logs: dayLogs)
+                await CalendarSyncService.shared.syncWorkoutDay(
+                    day: dayDate,
+                    logs: dayLogs,
+                    sessionTitle: title,
+                    durationSeconds: duration
+                )
             }
         }
         onSaved?()

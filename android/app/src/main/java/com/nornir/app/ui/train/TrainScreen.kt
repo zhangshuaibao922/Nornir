@@ -1,6 +1,7 @@
 package com.nornir.app.ui.train
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,7 +38,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MonitorWeight
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.TrackChanges
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -60,6 +61,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.res.painterResource
+import com.nornir.app.domain.NonoMascotPose
+import com.nornir.app.domain.NonoMilestoneTier
+import com.nornir.app.widget.NornirAppWidgetProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -166,8 +171,15 @@ fun TrainScreen(
     val allSessions by app.database.workoutDao().observeAllSessions().collectAsState(initial = emptyList())
     val weeklyPlanEntries by app.database.workoutDao().observeAllWeeklyPlans().collectAsState(initial = emptyList())
     val bodyRecords by app.database.bodyMetricDao().observeAllRecords().collectAsState(initial = emptyList())
+    val allMeals by app.database.mealDao().observeAllMeals().collectAsState(initial = emptyList())
+    val totalTrainingDays = remember(allLogs) { allLogs.map { it.dayKey }.toSet().size }
+
+    LaunchedEffect(allLogs.size, allSessions.size, weeklyPlanEntries.size) {
+        NornirAppWidgetProvider.refreshAll(context)
+    }
 
     var activeSubTab by remember { mutableStateOf(TrainSubTab.WORKOUT) }
+    var showMascotGallery by remember { mutableStateOf(false) }
     val activeEquipmentCount = remember(equipments) { equipments.count { !it.isArchived } }
 
     var taskBuilderRequest by remember { mutableStateOf<TaskBuilderRequest?>(null) }
@@ -321,7 +333,7 @@ fun TrainScreen(
                     } else {
                         IconButton(onClick = { showBodyProfileSheet = true }) {
                             Icon(
-                                Icons.Rounded.TrackChanges,
+                                Icons.Rounded.Tune,
                                 contentDescription = "身体目标",
                                 tint = MaterialTheme.colorScheme.onBackground
                             )
@@ -358,7 +370,7 @@ fun TrainScreen(
                     start = 16.dp,
                     end = 16.dp,
                     top = 8.dp,
-                    bottom = if (activeSubTab == TrainSubTab.WORKOUT) 36.dp else 120.dp
+                    bottom = 36.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -535,6 +547,7 @@ fun TrainScreen(
                                     dateKicker = dateKicker(selectedDate, today),
                                     isToday = selectedDate == today,
                                     nextWorkoutHint = nextHint,
+                                    onOpenMascot = { showMascotGallery = true },
                                     onCreateTask = { openNewTaskBuilder(isAdditional = false) }
                                 )
                             }
@@ -542,6 +555,8 @@ fun TrainScreen(
                                 UnplannedTaskCard(
                                     dateKicker = dateKicker(selectedDate, today),
                                     isToday = selectedDate == today,
+                                    totalTrainingDays = totalTrainingDays,
+                                    onOpenMascot = { showMascotGallery = true },
                                     onCreateTask = { openNewTaskBuilder(isAdditional = false) }
                                 )
                             }
@@ -679,6 +694,7 @@ fun TrainScreen(
                 } else {
                     item(key = "body_metrics_section") {
                         BodyMetricsSection(
+                            selectedDate = selectedDate,
                             allRecords = bodyRecords,
                             config = config,
                             onToggleWeightUnit = {
@@ -692,19 +708,6 @@ fun TrainScreen(
                             onSelectRecordDetail = { detailBodyRecord = it }
                         )
                     }
-                }
-            }
-
-            if (activeSubTab == TrainSubTab.BODY) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    NornirFloatingPill(label = "估体脂", icon = Icons.Rounded.CameraAlt, tint = NornirColors.Sky, onClick = { showBodyFatSheet = true })
-                    NornirFloatingPill(label = "记体重", icon = Icons.Rounded.MonitorWeight, tint = NornirColors.TrainAccent, onClick = { showLogWeightSheet = true })
                 }
             }
         }
@@ -753,7 +756,8 @@ fun TrainScreen(
             referenceDate = selectedDate,
             templates = templates,
             existingEntries = weeklyPlanEntries,
-            completedDayKeys = completedDayKeys,
+            allSessions = allSessions,
+            allLogs = allLogs,
             onDismiss = { showWeeklyPlanEditor = false }
         )
     }
@@ -990,6 +994,14 @@ fun TrainScreen(
     if (showBodyProfileSheet) {
         BodyProfileGoalSheet(config = config, onDismiss = { showBodyProfileSheet = false })
     }
+    if (showMascotGallery) {
+        LittleNornGallerySheet(
+            allLogs = allLogs,
+            allMeals = allMeals,
+            weeklyEntries = weeklyPlanEntries,
+            onDismiss = { showMascotGallery = false }
+        )
+    }
     detailBodyRecord?.let { rec ->
         BodyMetricDetailSheet(
             record = rec,
@@ -1102,9 +1114,9 @@ private fun WeeklyPlanCard(
                             val s = daySessions.first { it.status == WorkoutSessionStatus.IN_PROGRESS || it.status == WorkoutSessionStatus.COMPLETED }
                             WorkoutPlanResolver.shortBadge(s.title, s.templateKey, false)
                         }
+                        hasLegacy -> "自由练"
                         plannedSess != null -> WorkoutPlanResolver.shortBadge(plannedSess.title, plannedSess.templateKey, false)
                         weeklyPlan != null -> WorkoutPlanResolver.shortBadge(weeklyPlan.title, weeklyPlan.templateKey, weeklyPlan.isRestDay)
-                        hasLegacy -> "已记"
                         else -> "—"
                     }
                     val hasPlanned = plannedSess != null || (weeklyPlan != null && !weeklyPlan.isRestDay)
@@ -1506,14 +1518,31 @@ private fun RestDayTaskCard(
     dateKicker: String,
     isToday: Boolean,
     nextWorkoutHint: String?,
+    onOpenMascot: () -> Unit,
     onCreateTask: () -> Unit
 ) {
     NornirCard(contentPadding = PaddingValues(18.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(dateKicker, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(if (isToday) "今天休息" else "休息日", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                Text(nextWorkoutHint ?: "给肌肉充分恢复的时间，随时也可以临时加练。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(dateKicker, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (isToday) "今天休息" else "休息日", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    Text(nextWorkoutHint ?: "给肌肉充分恢复的时间，随时也可以临时加练。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (isToday) {
+                    Image(
+                        painter = painterResource(NonoMascotPose.REST.drawableRes),
+                        contentDescription = "查看小诺伦成长档案",
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onOpenMascot)
+                    )
+                }
             }
             OutlinedButton(
                 onClick = onCreateTask,
@@ -1533,14 +1562,37 @@ private fun RestDayTaskCard(
 private fun UnplannedTaskCard(
     dateKicker: String,
     isToday: Boolean,
+    totalTrainingDays: Int,
+    onOpenMascot: () -> Unit,
     onCreateTask: () -> Unit
 ) {
+    val tier = NonoMilestoneTier.forTrainingDays(totalTrainingDays)
     NornirCard(contentPadding = PaddingValues(18.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(dateKicker, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(if (isToday) "今天还没安排" else "这一天还没安排", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                Text("从模板导入，或自由选择今天要练的动作。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = if (isToday && totalTrainingDays > 0) "$dateKicker · 累计 $totalTrainingDays 天" else dateKicker,
+                        style = MaterialTheme.typography.labelMedium.tabular(),
+                        color = if (isToday && totalTrainingDays > 0) NornirColors.TrainAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(if (isToday) "今天还没安排" else "这一天还没安排", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    Text("从模板导入，或自由选择今天要练的动作。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (isToday) {
+                    Image(
+                        painter = painterResource(tier.pose.drawableRes),
+                        contentDescription = "查看小诺伦成长档案",
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onOpenMascot)
+                    )
+                }
             }
             Button(
                 onClick = onCreateTask,
@@ -1573,7 +1625,18 @@ private fun LegacyRecordedTaskCard(
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = NornirColors.TrainAccent, modifier = Modifier.size(18.dp))
-                    Text("已有训练记录", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = NornirColors.TrainAccent)
+                    Text("自由训练 · 已完成", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = NornirColors.TrainAccent)
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            "计划外",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 Box {

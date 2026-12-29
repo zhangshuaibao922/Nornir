@@ -1,0 +1,28 @@
+{
+  "hosting": {
+    "public": "website",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**",
+      "server.mjs",
+      "package.json",
+      "Dockerfile"
+    ],
+    "headers": [
+      {
+        "source": "/downloads/*.apk",
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "application/vnd.android.package-archive"
+          },
+          {
+            "key": "Content-Disposition",
+            "value": "attachment; filename=\"Nornir-Android-v1.0.0.apk\""
+          }
+        ]
+      }
+    ]
+  }
+}

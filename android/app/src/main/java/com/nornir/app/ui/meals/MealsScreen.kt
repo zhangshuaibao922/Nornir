@@ -9,8 +9,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,33 +24,30 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,12 +57,19 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.res.painterResource
+import com.nornir.app.domain.ActiveMealNudge
+import com.nornir.app.domain.LearnedMealSchedule
+import com.nornir.app.domain.MealTimeSample
+import com.nornir.app.domain.MealtimeSlot
+import com.nornir.app.domain.NonoMascotPose
+import com.nornir.app.widget.NornirAppWidgetProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,6 +81,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -91,18 +99,17 @@ import com.nornir.app.domain.AIVisionClient
 import com.nornir.app.domain.DayKeyFormatter
 import com.nornir.app.ui.theme.NornirCard
 import com.nornir.app.ui.theme.NornirColors
-import com.nornir.app.ui.theme.NornirEmptyState
-import com.nornir.app.ui.theme.NornirFloatingCircleButton
-import com.nornir.app.ui.theme.NornirFloatingPill
-import com.nornir.app.ui.theme.NornirFloatingSecondaryPill
 import com.nornir.app.ui.theme.NornirIcons
 import com.nornir.app.ui.theme.tabular
 import kotlinx.coroutines.launch
 import java.io.File
+import java.text.NumberFormat
 import java.time.LocalDate
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,12 +133,19 @@ fun MealsScreen(
 
     var showCameraDialog by remember { mutableStateOf(false) }
     var showManualSheet by remember { mutableStateOf(false) }
+    var manualInitialMealType by remember { mutableStateOf<MealType?>(null) }
     var activeMealId by remember { mutableStateOf<String?>(null) }
+    var showDateJumpDialog by remember { mutableStateOf(false) }
 
     var pendingPhotoUriForConsent by remember { mutableStateOf<Uri?>(null) }
     var showPrivacyConsentDialog by remember { mutableStateOf(false) }
     var showMissingKeyDialog by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    fun openManualFor(type: MealType?) {
+        manualInitialMealType = type
+        showManualSheet = true
+    }
 
     fun startAsyncMealAnalysis(uri: Uri) {
         val snapshot = config.aiSnapshot
@@ -147,7 +161,6 @@ fun MealsScreen(
                 AIVisionClient.saveMealPhotoLocally(context, jpegBytes)
             }.getOrNull()
 
-            // Optimistic immediate insert so user never waits on a blocking spinner
             val pendingMeal = MealRecordEntity(
                 occurredAt = mealDateMillis,
                 dayKey = DayKeyFormatter.dayKey(selectedDate),
@@ -220,7 +233,6 @@ fun MealsScreen(
         if (granted) {
             showCameraDialog = true
         } else {
-            // Gracefully fall back to Photo Picker when camera permission denied
             photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
     }
@@ -242,19 +254,45 @@ fun MealsScreen(
     LaunchedEffect(pendingQuickCamera) {
         if (pendingQuickCamera) {
             onConsumeQuickCamera()
-            triggerCameraOrPicker()
+            if (config.aiSnapshot.isConfigured) triggerCameraOrPicker() else openManualFor(null)
         }
     }
 
+    val today = remember { LocalDate.now() }
+    val todayDayKey = remember(today) { DayKeyFormatter.dayKey(today) }
     val selectedDayKey = remember(selectedDate) { DayKeyFormatter.dayKey(selectedDate) }
+
+    LaunchedEffect(allMeals.size) {
+        NornirAppWidgetProvider.refreshAll(context)
+    }
+
+    val activeMealNudgeNow = remember(allMeals, selectedDate, today, todayDayKey) {
+        if (selectedDate != today) null
+        else {
+            val valid = allMeals.filter { it.status != MealAnalysisStatus.FAILED }
+            val schedule = LearnedMealSchedule.learn(valid.map { MealTimeSample(it.mealTypeRaw, it.occurredAt) })
+            val loggedToday = valid.filter { it.dayKey == todayDayKey }.map { it.mealTypeRaw }.toSet()
+            schedule.activeMealNudge(System.currentTimeMillis(), loggedToday)
+        }
+    }
+    val displayedWeekDates = remember(selectedDate) { DayKeyFormatter.weekDates(selectedDate) }
+    val loggedDayKeys = remember(allMeals) { allMeals.map { it.dayKey }.toSet() }
+    val weekHasAnyLogs = remember(displayedWeekDates, loggedDayKeys) {
+        displayedWeekDates.any { DayKeyFormatter.dayKey(it) in loggedDayKeys }
+    }
+
     val dayMeals = remember(allMeals, selectedDayKey) {
         allMeals.filter { it.dayKey == selectedDayKey }.sortedBy { it.occurredAt }
     }
+    val mealsByType = remember(dayMeals) { dayMeals.groupBy { it.mealType } }
+    val effectiveDayMeals = remember(dayMeals) {
+        dayMeals.filter { it.status == MealAnalysisStatus.COMPLETED || it.status == MealAnalysisStatus.MANUAL }
+    }
 
-    val totalCalories = remember(dayMeals) { dayMeals.sumOf { it.effectiveCalories } }
-    val totalProtein = remember(dayMeals) { dayMeals.sumOf { it.effectiveProtein } }
-    val totalCarbs = remember(dayMeals) { dayMeals.sumOf { it.effectiveCarbs } }
-    val totalFat = remember(dayMeals) { dayMeals.sumOf { it.effectiveFat } }
+    val totalCalories = remember(effectiveDayMeals) { effectiveDayMeals.sumOf { it.effectiveCalories } }
+    val totalProtein = remember(effectiveDayMeals) { effectiveDayMeals.sumOf { it.effectiveProtein } }
+    val totalCarbs = remember(effectiveDayMeals) { effectiveDayMeals.sumOf { it.effectiveCarbs } }
+    val totalFat = remember(effectiveDayMeals) { effectiveDayMeals.sumOf { it.effectiveFat } }
 
     val frequentMeals = remember(allMeals) {
         val seen = mutableSetOf<String>()
@@ -264,7 +302,7 @@ fun MealsScreen(
             val key = meal.title.trim()
             if (key.isNotEmpty() && meal.effectiveCalories > 0.0 && seen.add(key)) {
                 list.add(meal)
-                if (list.size >= 5) break
+                if (list.size >= 6) break
             }
         }
         list
@@ -277,7 +315,7 @@ fun MealsScreen(
                 id = java.util.UUID.randomUUID().toString(),
                 occurredAt = mealDateMillis,
                 dayKey = selectedDayKey,
-                mealTypeRaw = MealType.suggested().rawValue,
+                mealTypeRaw = sample.mealTypeRaw,
                 statusRaw = MealAnalysisStatus.MANUAL.rawValue,
                 confidenceNote = "复用历史餐食",
                 syncedToHealthConnect = false
@@ -293,6 +331,15 @@ fun MealsScreen(
             CenterAlignedTopAppBar(
                 title = { Text("饮食", fontWeight = FontWeight.Bold) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                navigationIcon = {
+                    IconButton(onClick = { showDateJumpDialog = true }) {
+                        Icon(
+                            Icons.Rounded.CalendarMonth,
+                            contentDescription = "选择日期",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                },
                 actions = {
                     IconButton(onClick = onOpenAssistant) {
                         Icon(
@@ -312,170 +359,144 @@ fun MealsScreen(
             )
         }
     ) { innerPadding ->
-        Box(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(innerPadding),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 112.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                item(key = "day_switcher") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = { onSelectDate(selectedDate.minusDays(1)) }) {
-                            Icon(Icons.Rounded.ChevronLeft, contentDescription = "前一天")
+            // Card A: Weekly Meal Calendar (Unified with Train's Weekly Plan Strip)
+            item(key = "weekly_calendar") {
+                MealWeeklyCalendarCard(
+                    selectedDate = selectedDate,
+                    today = today,
+                    todayDayKey = todayDayKey,
+                    displayedWeekDates = displayedWeekDates,
+                    loggedDayKeys = loggedDayKeys,
+                    weekHasAnyLogs = weekHasAnyLogs,
+                    activeMealNudge = activeMealNudgeNow,
+                    onTapMealNudge = { slot ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val mapped = when (slot) {
+                            MealtimeSlot.BREAKFAST -> MealType.BREAKFAST
+                            MealtimeSlot.LUNCH -> MealType.LUNCH
+                            MealtimeSlot.DINNER -> MealType.DINNER
                         }
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            text = DayKeyFormatter.shortDateTitle(selectedDate),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
+                        openManualFor(mapped)
+                    },
+                    onSelectDate = { d ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectDate(d)
+                    },
+                    onJumpToday = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectDate(today)
+                    },
+                    onShiftWeek = { delta ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectDate(selectedDate.plusDays(delta * 7L))
+                    }
+                )
+            }
+
+            // Card B: Daily Nutrition + Grounded Actions (Zero floating dock over TabBar!)
+            item(key = "nutrition_card") {
+                DailyNutritionCard(
+                    totalCalories = totalCalories,
+                    totalProtein = totalProtein,
+                    totalCarbs = totalCarbs,
+                    totalFat = totalFat,
+                    calorieGoal = config.dailyCalorieGoal,
+                    proteinGoal = config.dailyProteinGoal,
+                    isAIConfigured = config.aiSnapshot.isConfigured,
+                    onOpenMealsGoal = onOpenMealsGoal,
+                    onCameraCapture = { triggerCameraOrPicker() },
+                    onPhotoLibrary = {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
-                        Spacer(Modifier.weight(1f))
-                        IconButton(onClick = { onSelectDate(selectedDate.plusDays(1)) }) {
-                            Icon(Icons.Rounded.ChevronRight, contentDescription = "后一天")
+                    },
+                    onManualAdd = { openManualFor(null) }
+                )
+            }
+
+            // Card C: Structured 4 Meal Slots (Always Present, Zero Hollow Empty Box!)
+            item(key = "meal_slots") {
+                NornirCard(contentPadding = PaddingValues(0.dp)) {
+                    MealType.entries.forEachIndexed { idx, type ->
+                        val slotMeals = mealsByType[type].orEmpty()
+                        MealSlotBlock(
+                            mealType = type,
+                            meals = slotMeals,
+                            onAddForSlot = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                openManualFor(type)
+                            },
+                            onOpenMeal = { activeMealId = it.id }
+                        )
+                        if (idx < MealType.entries.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 52.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
                         }
                     }
                 }
+            }
 
-                item(key = "nutrition_card") {
-                    DailyNutritionCard(
-                        totalCalories = totalCalories,
-                        totalProtein = totalProtein,
-                        totalCarbs = totalCarbs,
-                        totalFat = totalFat,
-                        calorieGoal = config.dailyCalorieGoal,
-                        proteinGoal = config.dailyProteinGoal,
-                        onOpenMealsGoal = onOpenMealsGoal
-                    )
-                }
-
-                if (frequentMeals.isNotEmpty()) {
-                    item(key = "frequent") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = "常吃一键复记",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 4.dp)
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                frequentMeals.forEach { sample ->
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.surface,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .clickable { duplicateMeal(sample) }
+            // Section D: Frequent Meals Quick Repeat
+            if (frequentMeals.isNotEmpty()) {
+                item(key = "frequent") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "常吃复记",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            frequentMeals.forEach { sample ->
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { duplicateMeal(sample) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.AddCircle,
-                                                contentDescription = null,
-                                                tint = NornirColors.MealsAccent,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = sample.title,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = "${sample.effectiveCalories.toInt()} kcal",
-                                                style = MaterialTheme.typography.labelSmall.tabular(),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
+                                        Icon(
+                                            Icons.Rounded.AddCircle,
+                                            contentDescription = null,
+                                            tint = NornirColors.MealsAccent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = sample.title,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${sample.effectiveCalories.roundToInt()} kcal",
+                                            style = MaterialTheme.typography.labelSmall.tabular(),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }
                         }
                     }
                 }
-
-                if (dayMeals.isEmpty()) {
-                    item(key = "empty") {
-                        if (config.aiSnapshot.isConfigured) {
-                            NornirEmptyState(
-                                icon = Icons.Rounded.CameraAlt,
-                                tint = NornirColors.MealsAccent,
-                                title = "拍一张照，记录这一餐的热量",
-                                subtitle = "点右下角「拍餐算卡」后台自动拆解菜品与蛋白质，也可随时手动输入或扫条形码。",
-                                onAction = { triggerCameraOrPicker() }
-                            )
-                        } else {
-                            NornirEmptyState(
-                                icon = Icons.Rounded.Restaurant,
-                                tint = NornirColors.MealsAccent,
-                                title = "记录今天的第一餐",
-                                subtitle = "支持手动输入与扫条形码，无需配置 AI Key 即可使用；填入 Key 后还支持拍照自动算卡。",
-                                actionTitle = "手动 / 扫码记餐",
-                                onAction = { showManualSheet = true }
-                            )
-                        }
-                    }
-                } else {
-                    items(dayMeals, key = { it.id }) { meal ->
-                        MealRowCard(
-                            meal = meal,
-                            onClick = { activeMealId = meal.id },
-                            onDuplicate = { duplicateMeal(meal) },
-                            onDelete = {
-                                scope.launch {
-                                    meal.photoPath?.let { runCatching { File(it).delete() } }
-                                    app.database.mealDao().deleteMeal(meal)
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-
-            // Floating bottom-right action bar
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                NornirFloatingSecondaryPill(
-                    label = "手动/扫码",
-                    icon = Icons.Rounded.QrCodeScanner,
-                    onClick = { showManualSheet = true }
-                )
-                NornirFloatingCircleButton(
-                    icon = Icons.Rounded.PhotoLibrary,
-                    contentDescription = "从相册选择餐食照片",
-                    onClick = {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    }
-                )
-                NornirFloatingPill(
-                    label = "拍餐算卡",
-                    icon = Icons.Rounded.CameraAlt,
-                    tint = NornirColors.MealsAccent,
-                    onClick = { triggerCameraOrPicker() }
-                )
             }
         }
     }
@@ -493,7 +514,11 @@ fun MealsScreen(
     if (showManualSheet) {
         ManualMealSheet(
             targetDate = selectedDate,
-            onDismiss = { showManualSheet = false }
+            initialMealType = manualInitialMealType,
+            onDismiss = {
+                showManualSheet = false
+                manualInitialMealType = null
+            }
         )
     }
 
@@ -502,6 +527,41 @@ fun MealsScreen(
         MealDetailSheet(
             meal = activeMeal,
             onDismiss = { activeMealId = null }
+        )
+    }
+
+    if (showDateJumpDialog) {
+        AlertDialog(
+            onDismissRequest = { showDateJumpDialog = false },
+            title = { Text("切换饮食日期") },
+            text = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(onClick = { onSelectDate(selectedDate.minusDays(1)) }) {
+                        Icon(Icons.Rounded.ChevronLeft, contentDescription = "前一天")
+                    }
+                    Text(
+                        DayKeyFormatter.shortDateTitle(selectedDate),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    IconButton(onClick = { onSelectDate(selectedDate.plusDays(1)) }) {
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = "后一天")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDateJumpDialog = false }) { Text("完成") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    onSelectDate(today)
+                    showDateJumpDialog = false
+                }) { Text("回到今天") }
+            }
         )
     }
 
@@ -526,17 +586,13 @@ fun MealsScreen(
                         app.configStore.setConsent(AIConsentPurpose.MEAL_PHOTO, true)
                     }
                     if (uri != null) startAsyncMealAnalysis(uri)
-                }) {
-                    Text("允许并继续")
-                }
+                }) { Text("允许并继续") }
             },
             dismissButton = {
                 TextButton(onClick = {
                     showPrivacyConsentDialog = false
                     pendingPhotoUriForConsent = null
-                }) {
-                    Text("取消")
-                }
+                }) { Text("取消") }
             }
         )
     }
@@ -545,9 +601,7 @@ fun MealsScreen(
         AlertDialog(
             onDismissRequest = { showMissingKeyDialog = false },
             title = { Text("尚未配置 AI 模型 Key") },
-            text = {
-                Text("拍照识图与 AI 助手支持你自带 OpenAI、DeepSeek 或豆包 API Key，配好后即可直连识别。")
-            },
+            text = { Text("拍照识图与 AI 助手支持自带 OpenAI、DeepSeek 或豆包 API Key；不填 Key 也可随时手动或扫码记餐。") },
             confirmButton = {
                 TextButton(onClick = {
                     showMissingKeyDialog = false
@@ -557,8 +611,8 @@ fun MealsScreen(
             dismissButton = {
                 TextButton(onClick = {
                     showMissingKeyDialog = false
-                    showManualSheet = true
-                }) { Text("先手动/扫码记录") }
+                    openManualFor(null)
+                }) { Text("手动 / 扫码记录") }
             }
         )
     }
@@ -568,10 +622,154 @@ fun MealsScreen(
             onDismissRequest = { errorMessage = null },
             title = { Text("提示") },
             text = { Text(errorMessage.orEmpty()) },
-            confirmButton = {
-                TextButton(onClick = { errorMessage = null }) { Text("知道了") }
-            }
+            confirmButton = { TextButton(onClick = { errorMessage = null }) { Text("知道了") } }
         )
+    }
+}
+
+@Composable
+private fun MealWeeklyCalendarCard(
+    selectedDate: LocalDate,
+    today: LocalDate,
+    todayDayKey: String,
+    displayedWeekDates: List<LocalDate>,
+    loggedDayKeys: Set<String>,
+    weekHasAnyLogs: Boolean,
+    activeMealNudge: ActiveMealNudge?,
+    onTapMealNudge: (MealtimeSlot) -> Unit,
+    onSelectDate: (LocalDate) -> Unit,
+    onJumpToday: () -> Unit,
+    onShiftWeek: (Int) -> Unit
+) {
+    val selectedKey = DayKeyFormatter.dayKey(selectedDate)
+    var dragAccum by remember { mutableFloatStateOf(0f) }
+
+    NornirCard(contentPadding = PaddingValues(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("饮食日历", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        DayKeyFormatter.weekRangeLabel(selectedDate),
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (selectedDate != today) {
+                    Surface(
+                        color = NornirColors.MealsAccent.copy(alpha = 0.14f),
+                        shape = CircleShape,
+                        modifier = Modifier.clip(CircleShape).clickable(onClick = onJumpToday)
+                    ) {
+                        Text(
+                            "回到今天",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = NornirColors.MealsAccent,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                } else if (activeMealNudge != null) {
+                    Surface(
+                        color = NornirColors.MealsAccent.copy(alpha = 0.14f),
+                        shape = CircleShape,
+                        modifier = Modifier.clip(CircleShape).clickable { onTapMealNudge(activeMealNudge.slot) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(NonoMascotPose.HUNGRY.drawableRes),
+                                contentDescription = null,
+                                modifier = Modifier.size(26.dp)
+                            )
+                            Text(
+                                "记${activeMealNudge.slot.title}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = NornirColors.MealsAccent
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(selectedDate) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { dragAccum = 0f },
+                            onHorizontalDrag = { _, dragAmount -> dragAccum += dragAmount },
+                            onDragEnd = {
+                                if (dragAccum < -90f) onShiftWeek(1)
+                                else if (dragAccum > 90f) onShiftWeek(-1)
+                                dragAccum = 0f
+                            }
+                        )
+                    },
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                displayedWeekDates.forEachIndexed { idx, date ->
+                    val dk = DayKeyFormatter.dayKey(date)
+                    val isSelected = dk == selectedKey
+                    val isToday = dk == todayDayKey
+                    val hasLogs = dk in loggedDayKeys
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onSelectDate(date) }
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            DayKeyFormatter.weekdayShortLabel(idx + 1),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .then(
+                                    when {
+                                        isSelected -> Modifier.background(NornirColors.MealsAccent)
+                                        isToday -> Modifier.border(1.5.dp, NornirColors.MealsAccent, CircleShape)
+                                        else -> Modifier
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                date.dayOfMonth.toString(),
+                                style = MaterialTheme.typography.titleMedium.tabular(),
+                                fontWeight = FontWeight.SemiBold,
+                                color = when {
+                                    isSelected -> Color.White
+                                    isToday -> NornirColors.MealsAccent
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                }
+                            )
+                        }
+                        if (weekHasAnyLogs) {
+                            Box(
+                                modifier = Modifier
+                                    .size(4.dp)
+                                    .background(
+                                        if (hasLogs) NornirColors.MealsAccent else Color.Transparent,
+                                        CircleShape
+                                    )
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -583,7 +781,11 @@ private fun DailyNutritionCard(
     totalFat: Double,
     calorieGoal: Int,
     proteinGoal: Int,
-    onOpenMealsGoal: () -> Unit
+    isAIConfigured: Boolean,
+    onOpenMealsGoal: () -> Unit,
+    onCameraCapture: () -> Unit,
+    onPhotoLibrary: () -> Unit,
+    onManualAdd: () -> Unit
 ) {
     val goal = max(500.0, calorieGoal.toDouble())
     val targetProgress = min(1.0, totalCalories / goal).toFloat()
@@ -592,86 +794,139 @@ private fun DailyNutritionCard(
         animationSpec = spring(dampingRatio = 0.9f, stiffness = 300f),
         label = "calRing"
     )
-    val remaining = (goal - totalCalories).toInt()
-    val ringColor = if (totalCalories > goal) NornirColors.Coral else NornirColors.MealsAccent
+    val remaining = (goal - totalCalories).roundToInt()
+    val isOver = totalCalories > goal
+    val ringColor = if (isOver) NornirColors.Coral else NornirColors.MealsAccent
+    val intFmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
+
+    val headline = when {
+        isOver -> "已超出 ${intFmt.format(abs(remaining))} kcal"
+        remaining == 0 -> "已达到热量目标"
+        else -> "还可摄入 ${intFmt.format(remaining)} kcal"
+    }
 
     NornirCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
-            Box(modifier = Modifier.size(96.dp), contentAlignment = Alignment.Center) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val strokeWidth = 10.dp.toPx()
-                    drawArc(
-                        color = NornirColors.MealsAccent.copy(alpha = 0.15f),
-                        startAngle = 0f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-                    )
-                    drawArc(
-                        color = ringColor,
-                        startAngle = -90f,
-                        sweepAngle = 360f * animatedProgress,
-                        useCenter = false,
-                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-                    )
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = totalCalories.toInt().toString(),
-                        style = MaterialTheme.typography.headlineSmall.tabular(),
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "kcal",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onOpenMealsGoal),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = if (remaining >= 0) "今日还可摄入 $remaining kcal" else "今日已超出 ${abs(remaining)} kcal",
-                        style = MaterialTheme.typography.titleSmall.tabular(),
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (remaining >= 0) MaterialTheme.colorScheme.onSurface else NornirColors.Coral
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "目标 $calorieGoal kcal · 蛋白目标 ${proteinGoal}g",
-                            style = MaterialTheme.typography.labelSmall.tabular(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                Box(modifier = Modifier.size(96.dp), contentAlignment = Alignment.Center) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val strokeWidth = 10.dp.toPx()
+                        drawArc(
+                            color = NornirColors.MealsAccent.copy(alpha = 0.14f),
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                         )
-                        Icon(
-                            Icons.Rounded.ChevronRight,
-                            contentDescription = "调整饮食目标",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                            modifier = Modifier.size(14.dp)
+                        drawArc(
+                            color = ringColor,
+                            startAngle = -90f,
+                            sweepAngle = 360f * animatedProgress,
+                            useCenter = false,
+                            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = totalCalories.roundToInt().toString(),
+                            style = MaterialTheme.typography.headlineSmall.tabular(),
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "kcal",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    MacroBar("蛋白质", totalProtein, proteinGoal.toDouble(), NornirColors.ProteinColor, Modifier.weight(1f))
-                    MacroBar("碳水", totalCarbs, 220.0, NornirColors.CarbsColor, Modifier.weight(1f))
-                    MacroBar("脂肪", totalFat, 65.0, NornirColors.FatColor, Modifier.weight(1f))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onOpenMealsGoal),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = headline,
+                            style = MaterialTheme.typography.titleMedium.tabular(),
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isOver) NornirColors.Coral else MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "目标 ${intFmt.format(calorieGoal)} kcal · 蛋白 ${proteinGoal}g",
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = "调整饮食目标",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        MacroBar("蛋白质", totalProtein, proteinGoal.toDouble(), NornirColors.ProteinColor, Modifier.weight(1f))
+                        MacroBar("碳水", totalCarbs, 220.0, NornirColors.CarbsColor, Modifier.weight(1f))
+                        MacroBar("脂肪", totalFat, 65.0, NornirColors.FatColor, Modifier.weight(1f))
+                    }
+                }
+            }
+
+            // Grounded primary CTA inside card
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isAIConfigured) {
+                    Button(
+                        onClick = onCameraCapture,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = NornirColors.MealsAccent, contentColor = Color.White),
+                        modifier = Modifier.fillMaxWidth().height(50.dp)
+                    ) {
+                        Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("拍餐算卡", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = onPhotoLibrary, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
+                            Spacer(Modifier.width(6.dp))
+                            Text("相册识餐", color = MaterialTheme.colorScheme.onSurface)
+                        }
+                        Box(Modifier.width(1.dp).height(16.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                        TextButton(onClick = onManualAdd, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
+                            Spacer(Modifier.width(6.dp))
+                            Text("手动 / 扫码", color = MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+                } else {
+                    Button(
+                        onClick = onManualAdd,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = NornirColors.MealsAccent, contentColor = Color.White),
+                        modifier = Modifier.fillMaxWidth().height(50.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("手动 / 扫码记餐", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -689,13 +944,13 @@ private fun MacroBar(
     val ratio = min(1.0, value / max(1.0, goal)).toFloat()
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("${value.toInt()}g", style = MaterialTheme.typography.labelMedium.tabular(), fontWeight = FontWeight.Bold)
+        Text("${value.roundToInt()}g", style = MaterialTheme.typography.labelMedium.tabular(), fontWeight = FontWeight.Bold)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(5.dp)
                 .clip(CircleShape)
-                .background(color.copy(alpha = 0.16f))
+                .background(color.copy(alpha = 0.14f))
         ) {
             Box(
                 modifier = Modifier
@@ -709,149 +964,121 @@ private fun MacroBar(
 }
 
 @Composable
-private fun MealRowCard(
-    meal: MealRecordEntity,
-    onClick: () -> Unit,
-    onDuplicate: () -> Unit,
-    onDelete: () -> Unit
+private fun MealSlotBlock(
+    mealType: MealType,
+    meals: List<MealRecordEntity>,
+    onAddForSlot: () -> Unit,
+    onOpenMeal: (MealRecordEntity) -> Unit
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
+    val slotCalories = meals
+        .filter { it.status == MealAnalysisStatus.COMPLETED || it.status == MealAnalysisStatus.MANUAL }
+        .sumOf { it.effectiveCalories }
 
-    NornirCard(contentPadding = PaddingValues(12.dp), onClick = onClick) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(start = 16.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            val photoFile = remember(meal.photoPath) { meal.photoPath?.let { File(it) }?.takeIf { it.exists() } }
-            if (photoFile != null) {
-                AsyncImage(
-                    model = photoFile,
-                    contentDescription = meal.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(14.dp))
+            Icon(
+                NornirIcons.mealType(mealType),
+                contentDescription = null,
+                tint = NornirColors.MealsAccent,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(
+                mealType.title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            if (slotCalories > 0.0) {
+                Text(
+                    "${slotCalories.roundToInt()} kcal",
+                    style = MaterialTheme.typography.bodyMedium.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .background(NornirColors.MealsAccent.copy(alpha = 0.12f), RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Rounded.Restaurant,
-                        contentDescription = null,
-                        tint = NornirColors.MealsAccent,
-                        modifier = Modifier.size(26.dp)
+            }
+            IconButton(onClick = onAddForSlot) {
+                Icon(
+                    Icons.Rounded.Add,
+                    contentDescription = "添加${mealType.title}",
+                    tint = NornirColors.MealsAccent,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        if (meals.isNotEmpty()) {
+            meals.forEachIndexed { idx, meal ->
+                if (idx > 0) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 52.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant
                     )
                 }
-            }
-
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val photoFile = remember(meal.photoPath) { meal.photoPath?.let { File(it) }?.takeIf { it.exists() } }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenMeal(meal) }
+                        .padding(start = if (photoFile != null) 16.dp else 48.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        NornirIcons.mealType(meal.mealType),
-                        contentDescription = null,
-                        tint = NornirColors.MealsAccent,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        meal.mealType.title,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = NornirColors.MealsAccent
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        DayKeyFormatter.timeString(meal.occurredAt),
-                        style = MaterialTheme.typography.labelSmall.tabular(),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.weight(1f))
-                    when (meal.status) {
-                        MealAnalysisStatus.PENDING -> {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(12.dp),
-                                    strokeWidth = 2.dp,
-                                    color = NornirColors.MealsAccent
+                    if (photoFile != null) {
+                        AsyncImage(
+                            model = photoFile,
+                            contentDescription = meal.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            meal.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        when (meal.status) {
+                            MealAnalysisStatus.PENDING -> {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    CircularProgressIndicator(modifier = Modifier.size(11.dp), strokeWidth = 2.dp, color = NornirColors.MealsAccent)
+                                    Text("正在识别…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            MealAnalysisStatus.FAILED -> {
+                                Text("识别失败 · 点此重试或手动编辑", style = MaterialTheme.typography.labelSmall, color = NornirColors.Coral)
+                            }
+                            else -> {
+                                Text(
+                                    "蛋白 ${meal.effectiveProtein.roundToInt()}g · 碳水 ${meal.effectiveCarbs.roundToInt()}g · 脂肪 ${meal.effectiveFat.roundToInt()}g",
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
                                 )
-                                Text("识别中", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        MealAnalysisStatus.FAILED -> {
-                            Text("识别失败", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = NornirColors.Coral)
-                        }
-                        else -> Unit
                     }
-                }
-
-                Text(
-                    text = meal.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                if (meal.status == MealAnalysisStatus.COMPLETED || meal.status == MealAnalysisStatus.MANUAL) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (meal.status == MealAnalysisStatus.COMPLETED || meal.status == MealAnalysisStatus.MANUAL) {
                         Text(
-                            "${meal.effectiveCalories.toInt()} kcal",
+                            "${meal.effectiveCalories.roundToInt()} kcal",
                             style = MaterialTheme.typography.bodyMedium.tabular(),
-                            fontWeight = FontWeight.Bold,
-                            color = NornirColors.MealsAccent
-                        )
-                        Text(
-                            "蛋白 ${meal.effectiveProtein.toInt()}g · 碳水 ${meal.effectiveCarbs.toInt()}g",
-                            style = MaterialTheme.typography.labelMedium.tabular(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
-                } else if (meal.aiSummary.isNotBlank()) {
-                    Text(
-                        meal.aiSummary,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Box {
-                IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(28.dp)) {
                     Icon(
-                        Icons.Rounded.MoreVert,
-                        contentDescription = "更多操作",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                    DropdownMenuItem(
-                        text = { Text("再记一份") },
-                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onDuplicate()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("删除", color = NornirColors.Coral) },
-                        leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = NornirColors.Coral) },
-                        onClick = {
-                            menuExpanded = false
-                            onDelete()
-                        }
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }

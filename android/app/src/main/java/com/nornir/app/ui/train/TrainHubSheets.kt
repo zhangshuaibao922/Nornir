@@ -604,7 +604,9 @@ private fun CompactStepperPill(
 private data class DayPlanDraft(
     val title: String = "",
     val templateKey: String? = null,
-    val isRestDay: Boolean = false
+    val isRestDay: Boolean = false,
+    val preservesCustomSession: Boolean = false,
+    val customActionSummary: String? = null
 ) {
     val displayText: String
         get() = when {
@@ -614,13 +616,21 @@ private data class DayPlanDraft(
         }
 }
 
+private data class DayActualInfo(
+    val isInProgress: Boolean = false,
+    val isCompleted: Boolean = false,
+    val title: String = "",
+    val detail: String? = null
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WeeklyPlanEditorSheet(
     referenceDate: LocalDate,
     templates: List<WorkoutTemplateEntity>,
     existingEntries: List<WeeklyPlanEntryEntity>,
-    completedDayKeys: Set<String>,
+    allSessions: List<WorkoutSessionEntity>,
+    allLogs: List<WorkoutSetLogEntity>,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -631,17 +641,73 @@ fun WeeklyPlanEditorSheet(
 
     val weekDates = remember(referenceDate) { DayKeyFormatter.weekDates(referenceDate) }
     val weekStartKey = remember(referenceDate) { DayKeyFormatter.weekStartKey(referenceDate) }
+    val templatesByKey = remember(templates) { templates.associateBy { it.remoteKey } }
+
+    fun dayActualInfo(dk: String): DayActualInfo {
+        val daySessions = allSessions.filter { it.dayKey == dk }
+        daySessions.firstOrNull { it.status == WorkoutSessionStatus.IN_PROGRESS }?.let { active ->
+            return DayActualInfo(
+                isInProgress = true,
+                title = active.title.trim().ifEmpty { "训练中" },
+                detail = "进行中"
+            )
+        }
+        val completed = daySessions.filter { it.status == WorkoutSessionStatus.COMPLETED }
+        if (completed.isNotEmpty()) {
+            val t = if (completed.size == 1) completed[0].title.trim() else ""
+            return DayActualInfo(
+                isCompleted = true,
+                title = t.ifEmpty { "已完成" },
+                detail = if (completed.size > 1) "完成 ${completed.size} 场" else "已完成"
+            )
+        }
+        val dayLogs = allLogs.filter { it.dayKey == dk }
+        if (dayLogs.isNotEmpty()) {
+            val actionCount = dayLogs.map { it.equipmentNameSnapshot }.toSet().size
+            return DayActualInfo(
+                isCompleted = true,
+                title = "计划外已练",
+                detail = "$actionCount 动作"
+            )
+        }
+        return DayActualInfo()
+    }
 
     var repeatsWeekly by remember { mutableStateOf(false) }
-    var drafts by remember(referenceDate, existingEntries) {
+
+    fun isLockedInCurrentScope(dk: String): Boolean {
+        if (repeatsWeekly) return false
+        val info = dayActualInfo(dk)
+        return info.isCompleted || info.isInProgress
+    }
+
+    var drafts by remember(referenceDate, existingEntries, allSessions) {
         mutableStateOf(
             weekDates.mapIndexed { idx, date ->
-                val resolved = WorkoutPlanResolver.resolveWeeklyEntry(date, existingEntries)
-                (idx + 1) to if (resolved != null) {
-                    DayPlanDraft(resolved.title, resolved.templateKey, resolved.isRestDay)
-                } else {
-                    DayPlanDraft()
+                val dk = DayKeyFormatter.dayKey(date)
+                val plannedSession = allSessions.firstOrNull {
+                    it.dayKey == dk && it.status == WorkoutSessionStatus.PLANNED
                 }
+                val draft = if (plannedSession != null) {
+                    val tplName = plannedSession.templateKey?.let { templatesByKey[it]?.name }
+                    val resolvedTitle = plannedSession.title.trim().ifEmpty { tplName ?: "单日训练" }
+                    val count = plannedSession.decodedItems().size
+                    DayPlanDraft(
+                        title = resolvedTitle,
+                        templateKey = plannedSession.templateKey,
+                        isRestDay = false,
+                        preservesCustomSession = true,
+                        customActionSummary = if (count > 0) "单日排期 · ${count}动作" else "单日排期"
+                    )
+                } else {
+                    val resolved = WorkoutPlanResolver.resolveWeeklyEntry(date, existingEntries)
+                    if (resolved != null) {
+                        DayPlanDraft(resolved.title, resolved.templateKey, resolved.isRestDay)
+                    } else {
+                        DayPlanDraft()
+                    }
+                }
+                (idx + 1) to draft
             }.toMap()
         )
     }
@@ -668,8 +734,18 @@ fun WeeklyPlanEditorSheet(
                     onClick = {
                         val now = System.currentTimeMillis()
                         scope.launch {
-                            for (weekday in 1..7) {
+                            for ((idx, date) in weekDates.withIndex()) {
+                                val weekday = idx + 1
+                                val dk = DayKeyFormatter.dayKey(date)
+                                if (isLockedInCurrentScope(dk)) continue
+
                                 val draft = drafts[weekday] ?: DayPlanDraft()
+                                if (!draft.preservesCustomSession) {
+                                    allSessions
+                                        .filter { it.dayKey == dk && it.status == WorkoutSessionStatus.PLANNED }
+                                        .forEach { stale -> app.database.workoutDao().deleteSession(stale) }
+                                }
+
                                 if (repeatsWeekly) {
                                     app.database.workoutDao().deleteSingleWeekOverrides(weekStartKey, weekday)
                                     val existingRep = existingEntries.firstOrNull {
@@ -711,6 +787,7 @@ fun WeeklyPlanEditorSheet(
                                     app.database.workoutDao().upsertWeeklyPlan(entity)
                                 }
                             }
+                            com.nornir.app.widget.NornirAppWidgetProvider.refreshAll(context)
                             onDismiss()
                         }
                     }
@@ -740,7 +817,7 @@ fun WeeklyPlanEditorSheet(
                         val mutable = drafts.toMutableMap()
                         weekDates.forEachIndexed { idx, date ->
                             val wd = idx + 1
-                            if (DayKeyFormatter.dayKey(date) in completedDayKeys) return@forEachIndexed
+                            if (isLockedInCurrentScope(DayKeyFormatter.dayKey(date))) return@forEachIndexed
                             mutable[wd] = if (wd == 1 || wd == 3 || wd == 5) DayPlanDraft(planTitle, planKey, false) else DayPlanDraft("", null, true)
                         }
                         drafts = mutable
@@ -753,7 +830,7 @@ fun WeeklyPlanEditorSheet(
                         val mutable = drafts.toMutableMap()
                         weekDates.forEachIndexed { idx, date ->
                             val wd = idx + 1
-                            if (DayKeyFormatter.dayKey(date) in completedDayKeys) return@forEachIndexed
+                            if (isLockedInCurrentScope(DayKeyFormatter.dayKey(date))) return@forEachIndexed
                             mutable[wd] = when (wd) {
                                 1 -> DayPlanDraft(push?.name ?: "胸 + 三头", push?.remoteKey ?: "tpl-preset-push", false)
                                 3 -> DayPlanDraft(pull?.name ?: "背 + 二头", pull?.remoteKey ?: "tpl-preset-pull", false)
@@ -768,7 +845,7 @@ fun WeeklyPlanEditorSheet(
                         val mutable = drafts.toMutableMap()
                         weekDates.forEachIndexed { idx, date ->
                             val wd = idx + 1
-                            if (DayKeyFormatter.dayKey(date) in completedDayKeys) return@forEachIndexed
+                            if (isLockedInCurrentScope(DayKeyFormatter.dayKey(date))) return@forEachIndexed
                             mutable[wd] = DayPlanDraft()
                         }
                         drafts = mutable
@@ -780,7 +857,9 @@ fun WeeklyPlanEditorSheet(
                 NornirCard(contentPadding = PaddingValues(0.dp)) {
                     weekDates.forEachIndexed { idx, date ->
                         val wd = idx + 1
-                        val isDone = DayKeyFormatter.dayKey(date) in completedDayKeys
+                        val dk = DayKeyFormatter.dayKey(date)
+                        val actual = dayActualInfo(dk)
+                        val isLocked = isLockedInCurrentScope(dk)
                         val draft = drafts[wd] ?: DayPlanDraft()
                         var menuOpen by remember { mutableStateOf(false) }
 
@@ -790,27 +869,56 @@ fun WeeklyPlanEditorSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable(enabled = !isDone) { menuOpen = true }
+                                    .clickable(enabled = !isLocked) { menuOpen = true }
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(DayKeyFormatter.weekdayFullLabel(wd), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.width(38.dp))
-                                Text("${date.dayOfMonth}日", style = MaterialTheme.typography.bodyMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(34.dp))
-                                Spacer(Modifier.weight(1f))
-                                Text(
-                                    if (isDone && draft.displayText == "未安排") "已完成" else draft.displayText,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = if (draft.isRestDay || draft.displayText == "未安排") FontWeight.Normal else FontWeight.Medium,
-                                    color = when {
-                                        isDone -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        draft.isRestDay || draft.displayText == "未安排" -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        else -> NornirColors.TrainAccent
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text("${date.dayOfMonth}日", style = MaterialTheme.typography.bodyMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (repeatsWeekly && (actual.isCompleted || actual.isInProgress)) {
+                                        Text(
+                                            if (actual.isInProgress) "本周训练中" else "本周已练",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NornirColors.TrainAccent
+                                        )
                                     }
-                                )
-                                if (isDone) {
+                                }
+                                Spacer(Modifier.weight(1f))
+                                if (isLocked) {
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            actual.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        actual.detail?.let { det ->
+                                            Text(
+                                                det,
+                                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                            )
+                                        }
+                                    }
                                     Icon(Icons.Rounded.CheckCircle, contentDescription = "已完成", tint = NornirColors.TrainAccent, modifier = Modifier.size(16.dp))
                                 } else {
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            draft.displayText,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = if (draft.isRestDay || draft.displayText == "未安排") FontWeight.Normal else FontWeight.Medium,
+                                            color = if (draft.isRestDay || draft.displayText == "未安排") MaterialTheme.colorScheme.onSurfaceVariant else NornirColors.TrainAccent
+                                        )
+                                        draft.customActionSummary?.let { sub ->
+                                            Text(
+                                                sub,
+                                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                     Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
                                 }
                             }
@@ -819,7 +927,7 @@ fun WeeklyPlanEditorSheet(
                                 templates.forEach { tpl ->
                                     DropdownMenuItem(
                                         text = { Text(tpl.name) },
-                                        trailingIcon = if (!draft.isRestDay && draft.templateKey == tpl.remoteKey) {
+                                        trailingIcon = if (!draft.isRestDay && !draft.preservesCustomSession && draft.templateKey == tpl.remoteKey) {
                                             { Icon(Icons.Rounded.Check, contentDescription = null, tint = NornirColors.TrainAccent) }
                                         } else null,
                                         onClick = {
@@ -852,7 +960,16 @@ fun WeeklyPlanEditorSheet(
                     }
                 }
 
-                Text("已完成的实际训练记录自动锁定，不受周计划修改影响。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+                Text(
+                    if (repeatsWeekly) {
+                        "设为每周重复后，将作为每周固定排期生效；本周已完成的实练记录不受影响。"
+                    } else {
+                        "单日新建/调整的训练会同步显示在这里；已完成的计划内外实练记录自动锁定，修改或清空本周不会误删。"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
             }
 
             Column(

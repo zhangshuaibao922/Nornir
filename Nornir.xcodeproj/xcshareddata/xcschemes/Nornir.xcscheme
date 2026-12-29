@@ -35,6 +35,20 @@
                ReferencedContainer = "container:Nornir.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "8878827115212929048D9C10"
+               BuildableName = "NornirWidgets.appex"
+               BlueprintName = "NornirWidgets"
+               ReferencedContainer = "container:Nornir.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction

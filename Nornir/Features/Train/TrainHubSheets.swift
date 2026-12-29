@@ -545,6 +545,9 @@ private struct DayPlanDraft: Equatable {
     var title: String = ""
     var templateKey: String? = nil
     var isRestDay: Bool = false
+    var preservesCustomSession: Bool = false
+    var customSessionId: UUID? = nil
+    var customActionSummary: String? = nil
 
     var displayText: String {
         if isRestDay { return "休息" }
@@ -567,6 +570,7 @@ struct WeeklyPlanEditorSheet: View {
     @Query(sort: \WorkoutTemplate.sortOrder) private var templates: [WorkoutTemplate]
     @Query private var existingEntries: [WeeklyPlanEntry]
     @Query private var allSessions: [WorkoutSession]
+    @Query private var allLogs: [WorkoutSetLog]
 
     let referenceDate: Date
 
@@ -583,8 +587,29 @@ struct WeeklyPlanEditorSheet: View {
         DayKeyFormatter.weekStartKey(for: referenceDate)
     }
 
-    private var completedDayKeys: Set<String> {
-        Set(allSessions.filter { $0.status == .completed }.map(\.dayKey))
+    private func dayActualSummary(for dk: String) -> (isInProgress: Bool, isCompleted: Bool, title: String, detail: String?) {
+        let daySessions = allSessions.filter { $0.dayKey == dk }
+        if let active = daySessions.first(where: { $0.status == .inProgress }) {
+            let t = active.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (true, false, t.isEmpty ? "训练中" : t, "进行中")
+        }
+        let completed = daySessions.filter { $0.status == .completed }
+        if !completed.isEmpty {
+            let t = completed.count == 1 ? completed[0].title.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+            return (false, true, t.isEmpty ? "已完成" : t, completed.count > 1 ? "完成 \(completed.count) 场" : "已完成")
+        }
+        let dayLogs = allLogs.filter { $0.dayKey == dk }
+        if !dayLogs.isEmpty {
+            let actionCount = Set(dayLogs.map(\.equipmentNameSnapshot)).count
+            return (false, true, "计划外已练", "\(actionCount) 动作")
+        }
+        return (false, false, "", nil)
+    }
+
+    private func isDayLockedInCurrentScope(_ dk: String) -> Bool {
+        guard scope == .thisWeek else { return false }
+        let info = dayActualSummary(for: dk)
+        return info.isCompleted || info.isInProgress
     }
 
     var body: some View {
@@ -616,7 +641,8 @@ struct WeeklyPlanEditorSheet: View {
                     ForEach(Array(weekDates.enumerated()), id: \.offset) { idx, date in
                         let weekday = idx + 1
                         let dk = DayKeyFormatter.dayKey(for: date)
-                        let isDone = completedDayKeys.contains(dk)
+                        let actual = dayActualSummary(for: dk)
+                        let isLocked = isDayLockedInCurrentScope(dk)
                         let draft = drafts[weekday] ?? DayPlanDraft()
 
                         HStack(spacing: 10) {
@@ -624,20 +650,35 @@ struct WeeklyPlanEditorSheet: View {
                                 .font(.body.weight(.medium))
                                 .frame(width: 38, alignment: .leading)
 
-                            Text("\(Calendar.current.component(.day, from: date))日")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("\(Calendar.current.component(.day, from: date))日")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                                if scope == .repeatsWeekly && (actual.isCompleted || actual.isInProgress) {
+                                    Text(actual.isInProgress ? "本周训练中" : "本周已练")
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(NornirTheme.trainAccent)
+                                }
+                            }
 
                             Spacer()
 
-                            if isDone {
-                                HStack(spacing: 5) {
-                                    Text(draft.displayText == "未安排" ? "已完成" : draft.displayText)
+                            if isLocked {
+                                HStack(spacing: 6) {
+                                    VStack(alignment: .trailing, spacing: 1) {
+                                        Text(actual.title)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.secondary)
+                                        if let detail = actual.detail {
+                                            Text(detail)
+                                                .font(.caption2)
+                                                .foregroundStyle(.tertiary)
+                                                .monospacedDigit()
+                                        }
+                                    }
+                                    Image(systemName: actual.isInProgress ? "circle.dashed" : "checkmark.circle.fill")
                                         .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.caption)
                                         .foregroundStyle(NornirTheme.trainAccent)
                                 }
                             } else {
@@ -650,7 +691,7 @@ struct WeeklyPlanEditorSheet: View {
                                             } label: {
                                                 HStack {
                                                     Text(tpl.name)
-                                                    if !draft.isRestDay && draft.templateKey == tpl.remoteKey {
+                                                    if !draft.isRestDay && !draft.preservesCustomSession && draft.templateKey == tpl.remoteKey {
                                                         Image(systemName: "checkmark")
                                                     }
                                                 }
@@ -669,14 +710,22 @@ struct WeeklyPlanEditorSheet: View {
                                         hapticTick += 1
                                     }
                                 } label: {
-                                    HStack(spacing: 4) {
-                                        Text(draft.displayText)
-                                            .font(.body)
-                                            .foregroundStyle(
-                                                draft.displayText == "未安排" || draft.isRestDay
-                                                    ? Color.secondary
-                                                    : NornirTheme.trainAccent
-                                            )
+                                    HStack(spacing: 5) {
+                                        VStack(alignment: .trailing, spacing: 1) {
+                                            Text(draft.displayText)
+                                                .font(.body)
+                                                .foregroundStyle(
+                                                    draft.displayText == "未安排" || draft.isRestDay
+                                                        ? Color.secondary
+                                                        : NornirTheme.trainAccent
+                                                )
+                                            if let sub = draft.customActionSummary {
+                                                Text(sub)
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.secondary)
+                                                    .monospacedDigit()
+                                            }
+                                        }
                                         Image(systemName: "chevron.up.chevron.down")
                                             .font(.caption2.weight(.semibold))
                                             .foregroundStyle(.tertiary)
@@ -689,7 +738,11 @@ struct WeeklyPlanEditorSheet: View {
                 } header: {
                     Text("每日安排（轻点直接选）")
                 } footer: {
-                    Text("已完成的实际训练记录自动锁定，不受周计划修改影响。")
+                    Text(
+                        scope == .thisWeek
+                            ? "单日新建/调整的训练会同步显示在这里；已完成的计划内外实练记录自动锁定，修改或清空本周不会误删。"
+                            : "设为每周重复后，将作为每周固定排期生效；本周已完成的实练记录不受影响。"
+                    )
                 }
 
                 Section("生效范围") {
@@ -752,10 +805,28 @@ struct WeeklyPlanEditorSheet: View {
     }
 
     private func loadInitialDrafts() {
+        let templatesByKey = Dictionary(uniqueKeysWithValues: templates.map { ($0.remoteKey, $0) })
         var map: [Int: DayPlanDraft] = [:]
         for (idx, date) in weekDates.enumerated() {
             let weekday = idx + 1
-            if let resolved = WorkoutPlanResolver.resolveWeeklyEntry(for: date, entries: existingEntries) {
+            let dk = DayKeyFormatter.dayKey(for: date)
+
+            // Sync day-specific planned WorkoutSession first so Weekly Plan Editor matches the main strip 1:1
+            if let plannedSession = allSessions.first(where: { $0.dayKey == dk && $0.status == .planned }) {
+                let tplName = plannedSession.templateKey.flatMap { templatesByKey[$0]?.name }
+                let resolvedTitle = !plannedSession.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? plannedSession.title
+                    : (tplName ?? "单日训练")
+                let itemCount = plannedSession.plannedItems.count
+                map[weekday] = DayPlanDraft(
+                    title: resolvedTitle,
+                    templateKey: plannedSession.templateKey,
+                    isRestDay: false,
+                    preservesCustomSession: true,
+                    customSessionId: plannedSession.id,
+                    customActionSummary: itemCount > 0 ? "单日排期 · \(itemCount)动作" : "单日排期"
+                )
+            } else if let resolved = WorkoutPlanResolver.resolveWeeklyEntry(for: date, entries: existingEntries) {
                 map[weekday] = DayPlanDraft(
                     title: resolved.title,
                     templateKey: resolved.templateKey,
@@ -776,7 +847,7 @@ struct WeeklyPlanEditorSheet: View {
         var updated = drafts
         for (idx, date) in weekDates.enumerated() {
             let weekday = idx + 1
-            if completedDayKeys.contains(DayKeyFormatter.dayKey(for: date)) { continue }
+            if isDayLockedInCurrentScope(DayKeyFormatter.dayKey(for: date)) { continue }
             if weekday == 1 || weekday == 3 || weekday == 5 {
                 updated[weekday] = DayPlanDraft(title: planTitle, templateKey: planKey, isRestDay: false)
             } else {
@@ -795,7 +866,7 @@ struct WeeklyPlanEditorSheet: View {
         var updated = drafts
         for (idx, date) in weekDates.enumerated() {
             let weekday = idx + 1
-            if completedDayKeys.contains(DayKeyFormatter.dayKey(for: date)) { continue }
+            if isDayLockedInCurrentScope(DayKeyFormatter.dayKey(for: date)) { continue }
             switch weekday {
             case 1:
                 updated[weekday] = DayPlanDraft(title: push?.name ?? "胸 + 三头", templateKey: push?.remoteKey ?? "tpl-preset-push", isRestDay: false)
@@ -815,7 +886,7 @@ struct WeeklyPlanEditorSheet: View {
         var updated = drafts
         for (idx, date) in weekDates.enumerated() {
             let weekday = idx + 1
-            if completedDayKeys.contains(DayKeyFormatter.dayKey(for: date)) { continue }
+            if isDayLockedInCurrentScope(DayKeyFormatter.dayKey(for: date)) { continue }
             updated[weekday] = DayPlanDraft()
         }
         drafts = updated
@@ -826,8 +897,22 @@ struct WeeklyPlanEditorSheet: View {
         let repeats = (scope == .repeatsWeekly)
         let now = Date()
 
-        for weekday in 1...7 {
+        for (idx, date) in weekDates.enumerated() {
+            let weekday = idx + 1
+            let dk = DayKeyFormatter.dayKey(for: date)
+            if isDayLockedInCurrentScope(dk) { continue }
+
             let draft = drafts[weekday] ?? DayPlanDraft()
+
+            // If the user replaced, cleared, or turned a day with a standalone planned session into Rest Day,
+            // clean up that stale WorkoutSession(status: .planned) so the main calendar strip immediately syncs!
+            if !draft.preservesCustomSession {
+                let stalePlanned = allSessions.filter { $0.dayKey == dk && $0.status == .planned }
+                for stale in stalePlanned {
+                    modelContext.delete(stale)
+                }
+            }
+
             if repeats {
                 let singleOverrides = existingEntries.filter {
                     !$0.repeatsWeekly && $0.weekStartKey == weekStartKey && $0.weekday == weekday
@@ -876,6 +961,7 @@ struct WeeklyPlanEditorSheet: View {
             }
         }
         try? modelContext.save()
+        WidgetSyncService.publishSnapshot(in: modelContext)
     }
 }
 

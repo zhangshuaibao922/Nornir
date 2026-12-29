@@ -486,6 +486,7 @@ fun BodyFatEstimatorSheet(
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                                     FineTuneAndSaveBlock(
+                                        targetDate = targetDate,
                                         adjustedPercent = adjustedPercent,
                                         sex = sex,
                                         optionalWeightText = optionalWeightText,
@@ -572,6 +573,7 @@ fun BodyFatEstimatorSheet(
                                 Text(activeTier.visualTraits, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 FineTuneAndSaveBlock(
+                                    targetDate = targetDate,
                                     adjustedPercent = adjustedPercent,
                                     sex = sex,
                                     optionalWeightText = optionalWeightText,
@@ -778,6 +780,7 @@ fun BodyFatEstimatorSheet(
 
 @Composable
 private fun FineTuneAndSaveBlock(
+    targetDate: LocalDate,
     adjustedPercent: Double,
     sex: BodySex,
     optionalWeightText: String,
@@ -834,7 +837,12 @@ private fun FineTuneAndSaveBlock(
         ) {
             Icon(Icons.Rounded.CheckCircle, contentDescription = null)
             Spacer(Modifier.width(6.dp))
-            Text("保存到今日身体记录", fontWeight = FontWeight.SemiBold)
+            val saveLabel = if (targetDate == LocalDate.now()) {
+                "保存到今日身体记录"
+            } else {
+                "保存到 ${DayKeyFormatter.shortDateTitle(targetDate)} 身体记录"
+            }
+            Text(saveLabel, fontWeight = FontWeight.SemiBold)
         }
     }
 }

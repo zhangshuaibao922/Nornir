@@ -1,0 +1,14 @@
+{
+  "name": "nornir-website",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Nornir（诺伦）官方介绍与下载站点（支持 Google Cloud Run / Antigravity Apps 零依赖部署）",
+  "type": "module",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

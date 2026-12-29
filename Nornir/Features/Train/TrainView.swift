@@ -51,11 +51,13 @@ struct TrainView: View {
     @Query private var weeklyPlanEntries: [WeeklyPlanEntry]
 
     @Binding var selectedDate: Date
+    var resumeActiveWorkoutTick: Int = 0
     let onOpenAssistant: () -> Void
     let onOpenSettings: () -> Void
     let onOpenAISettings: () -> Void
 
     @State private var activeSubTab: TrainSubTab = .workout
+    @State private var showMascotGallery = false
     @State private var taskBuilderRequest: TaskBuilderRequest? = nil
     @State private var activeSessionTarget: ActiveSessionTarget? = nil
     @State private var editingCompletedSession: WorkoutSession? = nil
@@ -72,6 +74,7 @@ struct TrainView: View {
     @State private var sessionPendingDelete: WorkoutSession? = nil
     @State private var showDeletePlannedConfirm = false
     @State private var showDeleteLegacyConfirm = false
+    @State private var calendarSyncAlertMessage: String? = nil
 
     // Body subtab modal bindings
     @State private var showLogWeightSheet: Bool = false
@@ -191,43 +194,32 @@ struct TrainView: View {
 
     var body: some View {
         NavigationStack {
-            ZStack(alignment: .bottom) {
-                ScrollView {
-                    VStack(spacing: NornirTheme.spacingMD) {
-                        if activeSubTab == .workout {
-                            if let live = activeInProgressSession, live.dayKey != selectedDayKey {
-                                liveOtherDayBanner(live)
-                            }
-
-                            weeklyPlanCard
-                            todayWorkoutTaskCard
-                            workoutToolsRow
-                            weeklyHeatmapCard
-                        } else {
-                            BodyMetricsSectionView(
-                                selectedDate: selectedDate,
-                                onOpenSettings: onOpenAISettings,
-                                showLogWeightSheet: $showLogWeightSheet,
-                                showBodyFatSheet: $showBodyFatSheet,
-                                showProfileGoalSheet: $showBodyProfileSheet
-                            )
+            ScrollView {
+                VStack(spacing: NornirTheme.spacingMD) {
+                    if activeSubTab == .workout {
+                        if let live = activeInProgressSession, live.dayKey != selectedDayKey {
+                            liveOtherDayBanner(live)
                         }
-                    }
-                    .padding(.horizontal, NornirTheme.spacingMD)
-                    .padding(.top, 8)
-                    .padding(.bottom, activeSubTab == .workout ? 36 : 120)
-                }
-                .background(Color(.systemGroupedBackground))
 
-                if activeSubTab == .body {
-                    HStack {
-                        Spacer()
-                        bodyFloatingControls
+                        weeklyPlanCard
+                        todayWorkoutTaskCard
+                        workoutToolsRow
+                        weeklyHeatmapCard
+                    } else {
+                        BodyMetricsSectionView(
+                            selectedDate: selectedDate,
+                            onOpenSettings: onOpenAISettings,
+                            showLogWeightSheet: $showLogWeightSheet,
+                            showBodyFatSheet: $showBodyFatSheet,
+                            showProfileGoalSheet: $showBodyProfileSheet
+                        )
                     }
-                    .padding(.trailing, 20)
-                    .padding(.bottom, 12)
                 }
+                .padding(.horizontal, NornirTheme.spacingMD)
+                .padding(.top, 8)
+                .padding(.bottom, 36)
             }
+            .background(Color(.systemGroupedBackground))
             .navigationTitle(activeSubTab == .workout ? "训练" : "身体")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -245,7 +237,7 @@ struct TrainView: View {
                         Button {
                             showBodyProfileSheet = true
                         } label: {
-                            Image(systemName: "target")
+                            Image(systemName: "slider.horizontal.3")
                         }
                         .tint(.primary)
                         .accessibilityLabel("身体目标")
@@ -402,6 +394,36 @@ struct TrainView: View {
             } message: {
                 Text("将删除 \(DayKeyFormatter.monthDayLabel(for: selectedDate)) 的 \(selectedDayLegacyLogs.count) 条训练日志并重算个人纪录。")
             }
+            .alert(
+                "Apple 日历同步",
+                isPresented: Binding(
+                    get: { calendarSyncAlertMessage != nil },
+                    set: { if !$0 { calendarSyncAlertMessage = nil } }
+                )
+            ) {
+                Button("好的", role: .cancel) { calendarSyncAlertMessage = nil }
+            } message: {
+                Text(calendarSyncAlertMessage ?? "")
+            }
+            .sheet(isPresented: $showMascotGallery) {
+                LittleNornGallerySheet()
+            }
+            .onChange(of: resumeActiveWorkoutTick) { _, _ in
+                activeSubTab = .workout
+                WidgetSyncService.reconcileAndPublish(in: modelContext)
+                if let live = activeInProgressSession {
+                    activeSessionTarget = ActiveSessionTarget(id: live.id, session: live, openPickerOnAppear: false)
+                }
+            }
+            .onChange(of: allLogs.count) { _, _ in
+                WidgetSyncService.publishSnapshot(in: modelContext)
+            }
+            .onChange(of: allSessions.count) { _, _ in
+                WidgetSyncService.publishSnapshot(in: modelContext)
+            }
+            .onChange(of: weeklyPlanEntries.count) { _, _ in
+                WidgetSyncService.publishSnapshot(in: modelContext)
+            }
             .sensoryFeedback(.impact(flexibility: .soft), trigger: hapticTick)
             .sensoryFeedback(.success, trigger: finishedFeedbackTick)
         }
@@ -488,13 +510,13 @@ struct TrainView: View {
             if let active = daySessions.first(where: { $0.status == .inProgress || $0.status == .completed }) {
                 return WorkoutPlanResolver.shortBadge(title: active.title, templateKey: active.templateKey, isRestDay: false)
             }
+            if hasLegacy { return "自由练" }
             if let plannedSession {
                 return WorkoutPlanResolver.shortBadge(title: plannedSession.title, templateKey: plannedSession.templateKey, isRestDay: false)
             }
             if let weeklyPlan {
                 return WorkoutPlanResolver.shortBadge(title: weeklyPlan.title, templateKey: weeklyPlan.templateKey, isRestDay: weeklyPlan.isRestDay)
             }
-            if hasLegacy { return "已记" }
             return "—"
         }()
 
@@ -746,6 +768,12 @@ struct TrainView: View {
                         Button("新建一场训练", systemImage: "plus") {
                             openNewTaskBuilder(isAdditionalSessionToday: true)
                         }
+                        Button("同步到 Apple 日历", systemImage: "calendar.badge.plus") {
+                            syncSelectedDayToAppleCalendar(
+                                sessionTitle: sessions.count == 1 ? primarySession?.title : nil,
+                                durationSeconds: totalDurationSec
+                            )
+                        }
                         Divider()
                         if sessions.count > 1 {
                             ForEach(sessions) { sess in
@@ -769,16 +797,28 @@ struct TrainView: View {
                 }
 
                 if sessions.count > 1 {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("今天共完成 \(sessions.count) 场训练")
-                            .font(.title2.weight(.bold))
-                        Text(sessions.map { sessionTimeSlotLabel($0) }.joined(separator: " · "))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("今天共完成 \(sessions.count) 场训练")
+                                .font(.title2.weight(.bold))
+                            Text(sessions.map { sessionTimeSlotLabel($0) }.joined(separator: " · "))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 4)
+                        if isToday {
+                            littleNornBadge(pose: totalTrainingDays >= 14 ? .crown : .fire, size: 44)
+                        }
                     }
                 } else {
-                    Text(primarySession?.title.isEmpty == false ? primarySession!.title : "训练完成")
-                        .font(.title2.weight(.bold))
+                    HStack(alignment: .center, spacing: 10) {
+                        Text(primarySession?.title.isEmpty == false ? primarySession!.title : "训练完成")
+                            .font(.title2.weight(.bold))
+                        Spacer(minLength: 4)
+                        if isToday {
+                            littleNornBadge(pose: totalTrainingDays >= 14 ? .crown : .fire, size: 44)
+                        }
+                    }
                 }
 
                 HStack(spacing: 0) {
@@ -1005,23 +1045,34 @@ struct TrainView: View {
     // State D: Rest Day
     private var restDayCard: some View {
         let nextPlanText = nextScheduledWorkoutHint(after: selectedDate)
+        let isToday = calendar.isDateInToday(selectedDate)
         return NornirCard {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 6) {
-                    Image(systemName: "moon.zzz.fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(dateKickerText)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                }
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "moon.zzz.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(dateKickerText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(calendar.isDateInToday(selectedDate) ? "今天休息" : "休息日")
-                        .font(.title2.weight(.bold))
-                    Text(nextPlanText ?? "给肌肉充分恢复的时间，随时也可以临时加练。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(isToday ? "今天休息" : "休息日")
+                                .font(.title2.weight(.bold))
+                            Text(nextPlanText ?? "给肌肉充分恢复的时间，随时也可以临时加练。")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if isToday {
+                        littleNornBadge(pose: .rest, size: 52)
+                    }
                 }
 
                 Button {
@@ -1041,19 +1092,39 @@ struct TrainView: View {
 
     // State E: Unplanned Day (Pure Apple Card — Calm, Airy, Zero Heavy Color Blocks)
     private var unplannedCard: some View {
-        NornirCard {
+        let isToday = calendar.isDateInToday(selectedDate)
+        let tier = NonoMilestoneTier.forTrainingDays(totalTrainingDays)
+        return NornirCard {
             VStack(alignment: .leading, spacing: 14) {
-                Text(dateKickerText)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Text(dateKickerText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                            if isToday && totalTrainingDays > 0 {
+                                Text("· 累计 \(totalTrainingDays) 天")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(NornirTheme.trainAccent)
+                                    .monospacedDigit()
+                            }
+                        }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(calendar.isDateInToday(selectedDate) ? "今天还没安排" : "这一天还没安排")
-                        .font(.title2.weight(.bold))
-                    Text("从模板导入，或自由选择今天要练的动作。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(isToday ? "今天还没安排" : "这一天还没安排")
+                                .font(.title2.weight(.bold))
+                            Text("从模板导入，或自由选择今天要练的动作。")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if isToday {
+                        littleNornBadge(pose: tier.pose, size: 52)
+                    }
                 }
 
                 Button {
@@ -1079,16 +1150,30 @@ struct TrainView: View {
 
         return NornirCard {
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Label("已有训练记录", systemImage: "checkmark.circle.fill")
+                HStack(spacing: 8) {
+                    Label("自由训练 · 已完成", systemImage: "checkmark.circle.fill")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(NornirTheme.trainAccent)
 
+                    Text("计划外")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color(.tertiarySystemGroupedBackground), in: Capsule())
+
                     Spacer()
+
+                    if calendar.isDateInToday(selectedDate) {
+                        littleNornBadge(pose: totalTrainingDays >= 14 ? .crown : .fire, size: 36)
+                    }
 
                     Menu {
                         Button("追加一场新训练", systemImage: "plus") {
                             openNewTaskBuilder(isAdditionalSessionToday: true)
+                        }
+                        Button("同步到 Apple 日历", systemImage: "calendar.badge.plus") {
+                            syncSelectedDayToAppleCalendar(sessionTitle: nil, durationSeconds: 0)
                         }
                         Divider()
                         Button("删除当日记录", systemImage: "trash", role: .destructive) {
@@ -1279,44 +1364,6 @@ struct TrainView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - Body Subtab Floating Controls
-
-    private var bodyFloatingControls: some View {
-        let sky = NornirTheme.categoryColor(for: "sky")
-        return GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 10) {
-                Button {
-                    hapticTick += 1
-                    showBodyFatSheet = true
-                } label: {
-                    Label("估体脂", systemImage: "camera.viewfinder")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
-                }
-                .glassEffect(.regular.tint(sky.opacity(0.22)).interactive(), in: .capsule)
-                .accessibilityLabel("拍照估算体脂率")
-
-                Button {
-                    hapticTick += 1
-                    showLogWeightSheet = true
-                } label: {
-                    Label("记体重", systemImage: "scalemass.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 11)
-                }
-                .glassEffect(
-                    .regular.tint(NornirTheme.trainAccent.opacity(0.24)).interactive(),
-                    in: .capsule
-                )
-                .accessibilityLabel("记录体重")
-            }
-        }
-    }
-
     // MARK: - Helpers & Actions
 
     private var dateKickerText: String {
@@ -1427,6 +1474,25 @@ struct TrainView: View {
         }
     }
 
+    private var totalTrainingDays: Int {
+        Set(allLogs.map(\.dayKey)).count
+    }
+
+    private func littleNornBadge(pose: NonoMascotPose, size: CGFloat) -> some View {
+        Button {
+            hapticTick += 1
+            showMascotGallery = true
+        } label: {
+            Image(pose.assetName)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: size, height: size)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("查看小诺伦成长档案与智能饭点习惯")
+    }
+
     private func deleteSelectedDayPlan() {
         if let planned = selectedDayPlannedSession {
             modelContext.delete(planned)
@@ -1451,6 +1517,35 @@ struct TrainView: View {
         }
         try? modelContext.save()
         hapticTick += 1
+    }
+
+    private func syncSelectedDayToAppleCalendar(sessionTitle: String?, durationSeconds: Int) {
+        let dayKey = selectedDayKey
+        let dayDate = selectedDate
+        let freshLogs = (try? modelContext.fetch(FetchDescriptor<WorkoutSetLog>())) ?? allLogs
+        let dayLogs = freshLogs.filter { $0.dayKey == dayKey }
+        guard !dayLogs.isEmpty else {
+            calendarSyncAlertMessage = "当天暂无可同步的训练记录。"
+            return
+        }
+
+        Task {
+            let outcome = await CalendarSyncService.shared.syncWorkoutDayDetailed(
+                day: dayDate,
+                logs: dayLogs,
+                sessionTitle: sessionTitle,
+                durationSeconds: durationSeconds,
+                ignorePreferenceFlag: true
+            )
+            if outcome.synced {
+                AIConfigStore.shared.syncAppleCalendar = true
+                finishedFeedbackTick += 1
+                let calName = outcome.calendarName ?? "Apple 日历"
+                calendarSyncAlertMessage = "已将 \(DayKeyFormatter.monthDayLabel(for: dayDate)) 的训练汇总同步到「\(calName)」日历。"
+            } else {
+                calendarSyncAlertMessage = outcome.errorMessage ?? "同步到 Apple 日历失败，请在诊断日志中查看详情。"
+            }
+        }
     }
 
     private func deleteSelectedDayLegacyLogs() {

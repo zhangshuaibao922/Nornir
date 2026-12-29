@@ -1,0 +1,52 @@
+# Google Cloud Run 安全与防超额账单部署模板
+# 若使用 Antigravity Remote Agent 免绑卡 Starter Tier，无需绑卡自动封顶免费额度；
+# 若使用标准 Google Cloud 结算项目，建议按以下硬上限部署（最多 2 实例、闲时缩容到 0）：
+#
+#   gcloud run deploy nornir-web \
+#     --source . \
+#     --region asia-east1 \
+#     --allow-unauthenticated \
+#     --min-instances 0 \
+#     --max-instances 2 \
+#     --cpu 1 \
+#     --memory 256Mi \
+#     --concurrency 40 \
+#     --timeout 60 \
+#     --set-env-vars "RATE_LIMIT_PER_MIN=120,APK_LIMIT_PER_10_MIN=3,APK_LIMIT_PER_HOUR=6,MAX_CONCURRENT_APK=6,DAILY_APK_DOWNLOAD_CAP=200"
+#
+# 零出站流量优化（推荐）：
+# 若后续把 APK 挂到 GitHub Releases，只需追加环境变量：
+#   APK_REDIRECT_URL=https://github.com/zhangshuaibao922/Nornir/releases/latest/download/Nornir-Android-v1.0.0.apk
+# 下载请求将直接 302 跳转至 GitHub CDN，彻底消除 Cloud Run 出口带宽计费风险。
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: nornir-web
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "2"
+    spec:
+      containerConcurrency: 40
+      timeoutSeconds: 60
+      containers:
+        - image: REPLACE_WITH_BUILT_IMAGE
+          ports:
+            - containerPort: 8080
+          resources:
+            limits:
+              cpu: "1"
+              memory: 256Mi
+          env:
+            - name: RATE_LIMIT_PER_MIN
+              value: "120"
+            - name: APK_LIMIT_PER_10_MIN
+              value: "3"
+            - name: APK_LIMIT_PER_HOUR
+              value: "6"
+            - name: MAX_CONCURRENT_APK
+              value: "6"
+            - name: DAILY_APK_DOWNLOAD_CAP
+              value: "200"

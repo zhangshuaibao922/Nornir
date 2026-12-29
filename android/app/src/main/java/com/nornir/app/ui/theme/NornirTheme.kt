@@ -78,7 +78,7 @@ object NornirColors {
     // WCAG AA accessible interactive accents for Light Mode while staying rich in Dark Mode
     val TrainAccent = Color(0xFF147357)
     val TrainFilledAccent = Color(0xFF147357)
-    val MealsAccent = Color(0xFFB55309)
+    val MealsAccent = Color(0xFFAB4C05)
     val SpendAccent = Color(0xFF3854C2)
 
     val ProteinColor = Color(0xFF0E827F)

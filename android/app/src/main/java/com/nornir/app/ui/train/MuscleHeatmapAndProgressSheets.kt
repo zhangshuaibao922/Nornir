@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import com.nornir.app.data.local.WorkoutPhase
 import com.nornir.app.data.local.WorkoutSetLogEntity
 import com.nornir.app.domain.BodyTrendPoint
+import com.nornir.app.domain.DayKeyFormatter
 import com.nornir.app.domain.ExerciseProgressPoint
 import com.nornir.app.domain.MuscleRegionLoad
 import com.nornir.app.domain.WorkoutAnalytics

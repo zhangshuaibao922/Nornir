@@ -396,7 +396,8 @@ class NornirCoreTests {
         assertNull(CalendarSyncManager.formatWorkoutSummary(emptyList()))
         val summary = CalendarSyncManager.formatWorkoutSummary(listOf(warmup, bench, cardio))
         assertNotNull(summary)
-        assertEquals("🏋️ 训练 · 热身 / 力量 / 有氧", summary!!.title)
+        assertEquals("🏋️ 训练 · 1组 · 600kg", summary!!.title)
+        assertTrue(summary.notes.contains("总览：3 个动作 · 1 组力量 · 容量 600 kg"))
         assertTrue(summary.notes.contains("【热身】"))
         assertTrue(summary.notes.contains("（肩袖激活）"))
         assertTrue(summary.notes.contains("【力量】"))
@@ -404,6 +405,14 @@ class NornirCoreTests {
         assertTrue(summary.notes.contains("【有氧】"))
         assertTrue(summary.notes.contains("8 档"))
         assertFalse(summary.notes.contains("【拉伸】"))
+
+        val titledSummary = CalendarSyncManager.formatWorkoutSummary(
+            listOf(warmup, bench, cardio),
+            sessionTitle = "胸背训练",
+            durationSeconds = 2700
+        )
+        assertEquals("🏋️ 胸背训练 · 1组 · 600kg", titledSummary?.title)
+        assertTrue(titledSummary?.notes?.contains("时长 45 分钟") == true)
     }
 
     @Test
@@ -817,6 +826,38 @@ class NornirCoreTests {
         assertTrue(combinedWarmup.matchesEquipment("eq-warmup-shoulder", "肩袖与上肢激活"))
         assertTrue(combinedWarmup.matchesEquipment("eq-warmup-foam", "热身泡沫轴放松"))
         assertFalse(combinedWarmup.matchesEquipment("eq-warmup-hips", "动态开髋与下肢激活"))
+    }
+
+    @Test
+    fun testAdaptiveMealtimeLearnerAndWidgetPriority() {
+        val zone = java.time.ZoneOffset.ofHours(8)
+        fun epoch(day: Int, hour: Int, min: Int): Long =
+            java.time.LocalDate.of(2026, 12, day).atTime(hour, min).atZone(zone).toInstant().toEpochMilli()
+
+        val samples = listOf(
+            com.nornir.app.domain.MealTimeSample("午餐", epoch(25, 13, 0)),
+            com.nornir.app.domain.MealTimeSample("午餐", epoch(26, 13, 10)),
+            com.nornir.app.domain.MealTimeSample("午餐", epoch(27, 13, 20)),
+            com.nornir.app.domain.MealTimeSample("晚餐", epoch(26, 19, 30)),
+            com.nornir.app.domain.MealTimeSample("晚餐", epoch(27, 19, 50))
+        )
+        val learned = com.nornir.app.domain.LearnedMealSchedule.learn(samples, zone)
+        assertTrue(learned.isLearned(com.nornir.app.domain.MealtimeSlot.LUNCH))
+        assertEquals(13 * 60 + 10, learned.lunchMinute)
+        assertTrue(learned.isLearned(com.nornir.app.domain.MealtimeSlot.DINNER))
+        assertEquals(19 * 60 + 40, learned.dinnerMinute)
+
+        val check1305 = epoch(29, 13, 5)
+        assertEquals(
+            com.nornir.app.domain.MealtimeSlot.LUNCH,
+            learned.activeMealNudge(check1305, emptySet(), zone)?.slot
+        )
+        assertNull(learned.activeMealNudge(check1305, setOf("午餐"), zone))
+
+        assertEquals(com.nornir.app.domain.NonoMilestoneTier.STARTER, com.nornir.app.domain.NonoMilestoneTier.forTrainingDays(0))
+        assertEquals(com.nornir.app.domain.NonoMilestoneTier.SPARK, com.nornir.app.domain.NonoMilestoneTier.forTrainingDays(5))
+        assertEquals(com.nornir.app.domain.NonoMilestoneTier.FIRE, com.nornir.app.domain.NonoMilestoneTier.forTrainingDays(10))
+        assertEquals(com.nornir.app.domain.NonoMilestoneTier.LEGEND, com.nornir.app.domain.NonoMilestoneTier.forTrainingDays(20))
     }
 }
 

@@ -9,4 +9,7 @@
     <string name="shortcut_meal_long">拍照估算餐食热量</string>
     <string name="shortcut_spend_short">记一笔</string>
     <string name="shortcut_spend_long">快速记账或粘贴短信</string>
+    <string name="widget_nornir_label">小诺伦 · 训练与饭点</string>
+    <string name="widget_nornir_description">按你的日常餐点时间提醒记餐；非饭点展示今日训练进度、一键加组与延长休息，或记录累计锻炼天数。</string>
+    <string name="widget_mascot_cd">小诺伦</string>
 </resources>

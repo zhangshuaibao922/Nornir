@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Nornir 诺伦 — 把训练、饮食与账单，织进同一条时间线</title>
+  <meta name="description" content="诺伦（Nornir）是一款采用 Apple iOS 26 Liquid Glass 与 Android Material 3 原生设计语言的日常轻记录应用，融合健身周计划、拍照 AI 算卡路里、零手动自动记账与小诺伦桌面交互组件。" />
+  <meta name="theme-color" content="#F5F5F7" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+  <link rel="icon" type="image/png" href="./assets/favicon.png" />
+  <link rel="apple-touch-icon" href="./assets/favicon.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Translucent Apple-style sticky navigation -->
+  <header class="nav-shell" id="top-nav">
+    <div class="nav-inner">
+      <a class="nav-brand" href="#hero" aria-label="Nornir 诺伦 首页">
+        <img class="brand-icon icon-light" src="./assets/app-icon.png" alt="Nornir 图标" width="28" height="28" />
+        <img class="brand-icon icon-dark" src="./assets/app-icon-dark.png" alt="" aria-hidden="true" width="28" height="28" />
+        <span class="brand-title">Nornir <span class="brand-cn">诺伦</span></span>
+      </a>
+
+      <nav class="nav-links" aria-label="主导航">
+        <a href="#features">三大模块</a>
+        <a href="#widget">小诺伦组件</a>
+        <a href="#privacy">隐私架构</a>
+        <a href="#download">获取应用</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button class="icon-btn" id="theme-toggle" type="button" aria-label="切换浅色或深色外观" title="切换外观">
+          <svg class="sun-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg class="moon-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+        <a class="nav-pill-cta" href="./downloads/Nornir-Android-v1.0.0.apk" download="Nornir-Android-v1.0.0.apk" data-apk-download>
+          下载 APK
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- HERO -->
+    <section class="hero" id="hero">
+      <div class="hero-ambient" aria-hidden="true">
+        <span class="orb orb-emerald"></span>
+        <span class="orb orb-amber"></span>
+        <span class="orb orb-cobalt"></span>
+      </div>
+
+      <div class="container hero-content">
+        <div class="hero-app-icon">
+          <img class="icon-light" src="./assets/app-icon.png" alt="Nornir 液态玻璃折带图标" width="92" height="92" />
+          <img class="icon-dark" src="./assets/app-icon-dark.png" alt="" aria-hidden="true" width="92" height="92" />
+        </div>
+
+        <p class="eyebrow">iOS 26 Liquid Glass · Android Material 3 · v1.0.0</p>
+
+        <h1 class="hero-title">
+          训练、饮食、账单。<br />
+          <span class="hero-title-gradient">织进同一条日历时间线。</span>
+        </h1>
+
+        <p class="hero-subtitle">
+          诺伦（Nornir）是一款专为个人节律打造的原生双端日常轻记录应用。零中间服务器、无 API Key 全核心可用，还有北欧吉祥物「小诺伦」在桌面实时陪练、准点催饭。
+        </p>
+
+        <div class="hero-cta-group">
+          <a
+            class="btn btn-primary"
+            href="./downloads/Nornir-Android-v1.0.0.apk"
+            download="Nornir-Android-v1.0.0.apk"
+            data-apk-download
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+              <path d="M17.6 9.48l1.84-3.18a.5.5 0 1 0-.87-.5l-1.87 3.23a11.43 11.43 0 0 0-9.4 0L5.43 5.8a.5.5 0 0 0-.87.5l1.84 3.18A10.7 10.7 0 0 0 1 18h22a10.7 10.7 0 0 0-5.4-8.52zM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/>
+            </svg>
+            <span class="btn-label-stack">
+              <span class="btn-main-text">下载 Android 安装包</span>
+              <span class="btn-sub-text">v1.0.0 · 31.8 MB · 直装 APK</span>
+            </span>
+          </a>
+
+          <button class="btn btn-glass" type="button" data-open-ios-modal>
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+              <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.33c.64-.78 1.08-1.86.96-2.94-.93.04-2.06.62-2.72 1.4-.58.68-1.1 1.79-.96 2.84 1.04.08 2.09-.52 2.72-1.3z"/>
+            </svg>
+            <span class="btn-label-stack">
+              <span class="btn-main-text">下载 iOS 版</span>
+              <span class="btn-sub-text">App Store 等待上架 ing</span>
+            </span>
+          </button>
+        </div>
+
+        <!-- Interactive iPhone 17 Pro real screenshot showcase -->
+        <div class="showcase-stage reveal">
+          <div class="segmented-control" role="tablist" aria-label="预览核心模块">
+            <span class="segmented-thumb" aria-hidden="true"></span>
+            <button class="segment-btn is-active" role="tab" aria-selected="true" data-screen="train" type="button">
+              <span class="dot dot-emerald"></span>训练与周计划
+            </button>
+            <button class="segment-btn" role="tab" aria-selected="false" data-screen="meals" type="button">
+              <span class="dot dot-amber"></span>饮食与热量环
+            </button>
+            <button class="segment-btn" role="tab" aria-selected="false" data-screen="spend" type="button">
+              <span class="dot dot-cobalt"></span>账单与自动记账
+            </button>
+          </div>
+
+          <div class="device-showcase">
+            <!-- Left floating callout (desktop) -->
+            <aside class="float-note float-note-left" id="callout-left" aria-live="polite">
+              <span class="float-note-kicker" id="callout-left-kicker">周计划 · 自然闭环</span>
+              <p class="float-note-body" id="callout-left-body">计划内按表开练，计划外自由练自动标记「自由练 ✓」，不再打乱固定模板。</p>
+            </aside>
+
+            <!-- Titanium iPhone frame -->
+            <div class="iphone-frame" id="iphone-frame">
+              <div class="iphone-bezel">
+                <div class="iphone-screen">
+                  <img
+                    class="screen-img is-visible"
+                    id="screen-train"
+                    data-light="./assets/screen-train-light.png"
+                    data-dark="./assets/screen-train-dark.png"
+                    src="./assets/screen-train-light.png"
+                    alt="Nornir 训练页面实机截图，展示周计划、小诺伦与 51 项器械库"
+                  />
+                  <img
+                    class="screen-img"
+                    id="screen-meals"
+                    data-light="./assets/screen-meals-light.png"
+                    data-dark="./assets/screen-meals-dark.png"
+                    src="./assets/screen-meals-light.png"
+                    alt="Nornir 饮食页面实机截图，展示热量环、三大营养素与四餐分栏"
+                  />
+                  <img
+                    class="screen-img"
+                    id="screen-spend"
+                    data-light="./assets/screen-spend-light.png"
+                    data-dark="./assets/screen-spend-dark.png"
+                    src="./assets/screen-spend-light.png"
+                    alt="Nornir 账单页面实机截图，展示月度预算进度条与自动记账入口"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <!-- Right floating callout (desktop) -->
+            <aside class="float-note float-note-right" id="callout-right" aria-live="polite">
+              <span class="float-note-kicker" id="callout-right-kicker">全量原生同步</span>
+              <p class="float-note-body" id="callout-right-body">内置 50+ 器械库与正反面肌群热力图，训练记录自动汇总写入系统日历。</p>
+            </aside>
+          </div>
+
+          <p class="showcase-caption" id="showcase-caption">
+            真实 iPhone 实机界面 · 点击上方「切换外观」可实时对比浅色与深色模式
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- BENTO FEATURES -->
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-header reveal">
+          <p class="section-kicker">三大核心仪式</p>
+          <h2 class="section-title">克制有序，各司其职。<br />却共享同一套原生手感。</h2>
+        </div>
+
+        <div class="bento-grid">
+          <!-- Train Card -->
+          <article class="bento-card bento-wide bento-emerald reveal">
+            <div class="bento-copy">
+              <span class="module-pill pill-emerald">训练 & 身体</span>
+              <h3>把健身房周计划，做到一眼清晰、一触即记。</h3>
+              <p>
+                支持「仅本周 / 每周重复」灵活排期，一键套用新手三练或推拉腿分化。执行中采用零跳动表格与底部组间休息计时，结束后自动生成 PR 成绩单并同步写入 Apple / Android 日历。
+              </p>
+              <ul class="chip-list">
+                <li>50+ 器械词库</li>
+                <li>正反面肌群热力图</li>
+                <li>体重 7 日均线</li>
+                <li>拍照 AI 估体脂</li>
+                <li>系统日历同步</li>
+              </ul>
+            </div>
+            <div class="bento-visual bento-phone-crop">
+              <img
+                class="theme-swap-img"
+                data-light="./assets/screen-train-light.png"
+                data-dark="./assets/screen-train-dark.png"
+                src="./assets/screen-train-light.png"
+                alt="诺伦训练周计划界面"
+                loading="lazy"
+              />
+            </div>
+          </article>
+
+          <!-- Meals Card -->
+          <article class="bento-card bento-medium bento-amber reveal">
+            <div class="bento-copy">
+              <span class="module-pill pill-amber">饮食 & 营养</span>
+              <h3>拍一张餐照，热量与蛋白质自动落盘。</h3>
+              <p>
+                7 天横滑饮食日历搭配热量环与早/午/晚/加餐四餐槽位。支持 0.5×–1.5× 份量倍率实时重算、条形码扫码与 Apple 健康 / Health Connect 同步。
+              </p>
+              <ul class="chip-list">
+                <li>视觉 AI 识菜算卡</li>
+                <li>条形码离线录入</li>
+                <li>四餐槽位管理</li>
+                <li>健康数据写入</li>
+              </ul>
+            </div>
+          </article>
+
+          <!-- Spend Card -->
+          <article class="bento-card bento-medium bento-cobalt reveal">
+            <div class="bento-copy">
+              <span class="module-pill pill-cobalt">账单 & 自动记账</span>
+              <h3>刷完即记，不用再睡前翻账单。</h3>
+              <p>
+                月度预算条叠加「本月已过」时间刻度线，一眼看清消费节奏。支持 Apple Pay、扣款短信、通知栏监听与轻敲背面截屏本地 OCR 自动记账，仅记扣款、5 分钟防重。
+              </p>
+              <ul class="chip-list">
+                <li>一键导入快捷指令</li>
+                <li>本地离线 OCR</li>
+                <li>商户分类记忆</li>
+                <li>微信/支付宝 CSV 导入</li>
+              </ul>
+            </div>
+          </article>
+
+          <!-- Global AI & Personalization Card -->
+          <article class="bento-card bento-wide bento-glass reveal">
+            <div class="bento-copy bento-copy-full">
+              <div class="bento-split-row">
+                <div>
+                  <span class="module-pill pill-neutral">全局 AI 助手 · 自定义导航</span>
+                  <h3>一句话记餐、查账、排计划，还能自己决定底部 Tab 顺序。</h3>
+                  <p>
+                    填入你自带的 OpenAI、DeepSeek、豆包或任意兼容接口，即可通过语音口述或发图调用全量 22 项读写工具（写入支持一键撤销，删除强制本地确认）。在设置里还能自由决定打开 App 的默认首屏，并拖拽重排底部三个标签顺序。
+                  </p>
+                </div>
+                <div class="ai-mini-stack" aria-label="AI 助手示例对话">
+                  <div class="chat-bubble chat-user">「刚练完 4 组高位下拉 55kg×12，午饭吃了鸡胸肉沙拉」</div>
+                  <div class="chat-bubble chat-ai">
+                    <span class="chat-ai-badge">✓ 已执行 2 项记录</span>
+                    <span class="chat-ai-detail">训练：高位下拉机 4×12 · 55kg（新 PR）</span>
+                    <span class="chat-ai-detail">饮食：午餐 鸡胸肉沙拉 · 420 kcal · 蛋白 38g</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- INTERACTIVE LITTLE NORN WIDGET PLAYGROUND -->
+    <section class="section section-tinted" id="widget">
+      <div class="container">
+        <div class="widget-layout">
+          <div class="widget-story reveal">
+            <p class="section-kicker">桌面交互组件 · 小诺伦</p>
+            <h2 class="section-title">不用点开 App，<br />桌面就能加组、延休、催吃饭。</h2>
+            <p class="widget-lead">
+              诺伦的北欧小神灵 <strong>「小诺伦（Little Norn）」</strong> 住在你的主屏幕里：根据你平时拍餐的时间通过中位数自动学习饭点习惯；开练后直接展示当前动作与休息倒计时，支持一键 <code>+1 组</code>、<code>+30 秒</code> 与 <code>跳过休息</code>；休息日则陪你解锁 4 阶累计锻炼成长造型。
+            </p>
+
+            <div class="mode-switcher" role="tablist" aria-label="小诺伦组件场景体验">
+              <button class="mode-btn is-active" role="tab" aria-selected="true" data-widget-mode="workout" type="button">
+                <span class="mode-btn-title">🏋️ 训练进行中（可实点交互）</span>
+                <span class="mode-btn-desc">实测桌面一键 +1 组、延长休息倒计时</span>
+              </button>
+              <button class="mode-btn" role="tab" aria-selected="false" data-widget-mode="meal" type="button">
+                <span class="mode-btn-title">🍚 智能学习饭点催饭</span>
+                <span class="mode-btn-desc">根据历史记餐时间窗口准点提醒，记完自动消</span>
+              </button>
+              <button class="mode-btn" role="tab" aria-selected="false" data-widget-mode="streak" type="button">
+                <span class="mode-btn-title">👑 4 阶累计天数成长造型</span>
+                <span class="mode-btn-desc">幼苗 · 雷神锤 · 火焰光环 · 北欧金冠</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Live Interactive iOS 26 Widget Mat -->
+          <div class="widget-stage reveal">
+            <div class="wallpaper-mat">
+              <div class="mat-badge">iOS 26 WidgetKit & Android AppWidget · 现场试玩</div>
+
+              <!-- Live Medium Widget -->
+              <div class="live-widget" id="live-widget" data-mode="workout">
+                <div class="widget-mascot-col">
+                  <div class="mascot-glow" id="widget-glow"></div>
+                  <img
+                    id="widget-mascot-img"
+                    src="./assets/nono_workout.png"
+                    alt="小诺伦北欧吉祥物"
+                    width="124"
+                    height="124"
+                  />
+                  <span class="widget-mood-pill" id="widget-mood-pill">雷神锤陪练</span>
+                </div>
+
+                <div class="widget-body-col">
+                  <!-- Workout Mode Content -->
+                  <div class="widget-panel is-active" id="panel-workout">
+                    <div class="widget-top-row">
+                      <span class="widget-tag tag-emerald" id="w-status-tag">训练中 · 背 + 二头</span>
+                      <span class="widget-timer" id="w-timer">01:30</span>
+                    </div>
+                    <div class="widget-headline" id="w-exercise">高位下拉机</div>
+                    <div class="widget-subline" id="w-progress-text">已完成 <strong id="w-sets-done">2</strong> / 4 组 · 55 kg × 12</div>
+                    <div class="widget-progress-track" aria-hidden="true">
+                      <div class="widget-progress-fill" id="w-progress-fill" style="width: 50%"></div>
+                    </div>
+                    <div class="widget-actions">
+                      <button class="w-btn w-btn-primary" id="btn-add-set" type="button">+1 组</button>
+                      <button class="w-btn w-btn-secondary" id="btn-add-rest" type="button">+30 秒</button>
+                      <button class="w-btn w-btn-ghost" id="btn-skip-rest" type="button">跳过休息</button>
+                    </div>
+                  </div>
+
+                  <!-- Meal Mode Content -->
+                  <div class="widget-panel" id="panel-meal">
+                    <div class="widget-top-row">
+                      <span class="widget-tag tag-amber">自适应午餐窗口</span>
+                      <span class="widget-clock">12:15</span>
+                    </div>
+                    <div class="widget-headline" id="m-headline">该吃午饭啦，小诺伦等你拍餐</div>
+                    <div class="widget-subline" id="m-subline">根据过去 14 天拍照时间中位数自动学习，无需手设闹钟。</div>
+                    <div class="widget-actions">
+                      <button class="w-btn w-btn-amber" id="btn-log-meal-demo" type="button">模拟记一餐 ✓</button>
+                      <button class="w-btn w-btn-ghost" id="btn-reset-meal-demo" type="button">重置提醒</button>
+                    </div>
+                  </div>
+
+                  <!-- Streak Mode Content -->
+                  <div class="widget-panel" id="panel-streak">
+                    <div class="widget-top-row">
+                      <span class="widget-tag tag-emerald" id="s-tier-badge">初启世界树</span>
+                      <span class="widget-clock" id="s-days-count">已坚持 2 天</span>
+                    </div>
+                    <div class="widget-headline" id="s-headline">世界树幼苗形态</div>
+                    <div class="widget-subline" id="s-subline">当天无训练计划时展示累计打卡天数，点击下方体验 4 阶形态。</div>
+                    <div class="streak-pills" role="group" aria-label="选择累计锻炼天数阶段">
+                      <button class="streak-pill is-active" data-tier="starter" type="button">0–2天</button>
+                      <button class="streak-pill" data-tier="workout" type="button">3–6天</button>
+                      <button class="streak-pill" data-tier="fire" type="button">7–13天</button>
+                      <button class="streak-pill" data-tier="crown" type="button">14+天</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 6-pose sprite strip -->
+              <div class="sprite-roster" aria-label="小诺伦全套 6 款神态">
+                <div class="sprite-chip"><img src="./assets/nono_starter.png" alt="世界树幼苗" loading="lazy" /><span>幼苗</span></div>
+                <div class="sprite-chip"><img src="./assets/nono_workout.png" alt="雷神锤举铁" loading="lazy" /><span>举铁</span></div>
+                <div class="sprite-chip"><img src="./assets/nono_rest.png" alt="组间喝水休息" loading="lazy" /><span>歇口气</span></div>
+                <div class="sprite-chip"><img src="./assets/nono_hungry.png" alt="捧碗催吃饭" loading="lazy" /><span>催吃饭</span></div>
+                <div class="sprite-chip"><img src="./assets/nono_fire.png" alt="火焰连击光环" loading="lazy" /><span>燃起来</span></div>
+                <div class="sprite-chip"><img src="./assets/nono_crown.png" alt="北欧金冠王者" loading="lazy" /><span>金冠</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PRIVACY & ARCHITECTURE -->
+    <section class="section" id="privacy">
+      <div class="container">
+        <div class="section-header reveal">
+          <p class="section-kicker">隐私与架构</p>
+          <h2 class="section-title">你的身体、饮食与账单，<br />本来就该只属于你。</h2>
+        </div>
+
+        <div class="spec-grid">
+          <div class="spec-card reveal">
+            <div class="spec-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+              </svg>
+            </div>
+            <h3>零中间服务器</h3>
+            <p>所有记录仅存设备本地（SwiftData / Room）与用户私有 iCloud，不设开发者后台，不含任何广告或行为追踪 SDK。</p>
+          </div>
+
+          <div class="spec-card reveal">
+            <div class="spec-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+              </svg>
+            </div>
+            <h3>系统钥匙串加密</h3>
+            <p>自带第三方 AI API Key 仅加密存储于 iOS Keychain 与硬件 Android Keystore，不参与明文备份，首次调用弹窗明确授权。</p>
+          </div>
+
+          <div class="spec-card reveal">
+            <div class="spec-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="20 6 9 17 4 12"></polyline>
+              </svg>
+            </div>
+            <h3>无 Key 完整可用</h3>
+            <p>训练日历、周计划、肌群热力图、体重折线、手动/条码记餐与本地离线 OCR 自动记账，全部无需填写任何 API Key。</p>
+          </div>
+
+          <div class="spec-card reveal">
+            <div class="spec-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+                <line x1="12" y1="18" x2="12.01" y2="18"></line>
+              </svg>
+            </div>
+            <h3>双端原生，1:1 体验</h3>
+            <p>iOS 端原生 SwiftUI Liquid Glass，Android 端原生 Jetpack Compose Material 3，共享同一份 50+ 健身房器械词库。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DOWNLOAD SECTION -->
+    <section class="section section-download" id="download">
+      <div class="container">
+        <div class="download-panel reveal">
+          <div class="download-header">
+            <div class="download-icon-wrap">
+              <img class="icon-light" src="./assets/app-icon.png" alt="Nornir 应用图标" width="72" height="72" />
+              <img class="icon-dark" src="./assets/app-icon-dark.png" alt="" aria-hidden="true" width="72" height="72" />
+            </div>
+            <h2>立即开始使用诺伦</h2>
+            <p>Android 安装包现已就绪，点击直链下载即可安装体验；iOS 版本正在筹备 App Store 上架。</p>
+          </div>
+
+          <div class="platform-cards">
+            <!-- Android Card -->
+            <div class="platform-card platform-android">
+              <div class="platform-top">
+                <span class="status-badge badge-live"><span class="pulse-dot"></span>现已可下载</span>
+                <span class="platform-meta">v1.0.0 · 31.8 MB</span>
+              </div>
+              <h3>Android 原生版</h3>
+              <p>支持 Android 8.0+（ARM64 / ARMv7 通用真机包），内置桌面小诺伦组件、本地离线 OCR 截屏/通知记账与 Health Connect 同步。</p>
+              <a
+                class="btn btn-primary btn-full"
+                href="./downloads/Nornir-Android-v1.0.0.apk"
+                download="Nornir-Android-v1.0.0.apk"
+                data-apk-download
+              >
+                下载 Nornir-Android-v1.0.0.apk
+              </a>
+              <p class="install-hint">下载完成后在通知栏或系统文件管理中轻点安装；若提示未知来源，允许当前浏览器安装即可。</p>
+            </div>
+
+            <!-- iOS Card -->
+            <div class="platform-card platform-ios">
+              <div class="platform-top">
+                <span class="status-badge badge-pending"><span class="pulse-dot dot-amber-pulse"></span>等待上架 ing</span>
+                <span class="platform-meta">iOS 26+ · Liquid Glass</span>
+              </div>
+              <h3>iOS 原生版</h3>
+              <p>深度适配 iOS 26 Liquid Glass、WidgetKit 交互式桌面组件、Apple 日历/健康双向联动与 Apple 签名自动记账快捷指令。</p>
+              <button class="btn btn-glass btn-full" type="button" data-open-ios-modal>
+                前往 App Store（等待上架 ing）
+              </button>
+              <p class="install-hint">持有 Mac 与 Xcode 的用户也可直接克隆 GitHub 仓库免费真机编译安装。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-left">
+        <strong>Nornir 诺伦</strong>
+        <span>· 用清晰的时间线，织就每天的训练、饮食与账单。</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/zhangshuaibao922/Nornir" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
+        <a href="./downloads/Nornir-Android-v1.0.0.apk" download="Nornir-Android-v1.0.0.apk" data-apk-download>Android APK</a>
+        <button class="footer-link-btn" type="button" data-open-ios-modal>iOS 上架进度</button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- iOS "等待上架 ing" Translucent Frosted Glass Modal -->
+  <div class="modal-backdrop" id="ios-modal" role="dialog" aria-modal="true" aria-labelledby="ios-modal-title" hidden>
+    <div class="modal-sheet" tabindex="-1">
+      <button class="modal-close" type="button" id="ios-modal-close" aria-label="关闭弹窗">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+          <path d="M18 6L6 18M6 6l12 12"></path>
+        </svg>
+      </button>
+
+      <div class="modal-mascot-wrap">
+        <img src="./assets/nono_starter.png" alt="小诺伦挥手等待上架" width="104" height="104" />
+      </div>
+
+      <span class="status-badge badge-pending modal-badge">
+        <span class="pulse-dot dot-amber-pulse"></span>App Store 等待上架 ing
+      </span>
+
+      <h3 class="modal-title" id="ios-modal-title">iOS 版本正在等待上架 ing</h3>
+
+      <p class="modal-desc">
+        诺伦 iOS 26 原生 Liquid Glass 版本已完成全部核心功能开发与测试，目前正在准备 App Store 审核与上架流程，很快就会与你见面！
+      </p>
+
+      <div class="modal-tip-box">
+        <strong>抢先体验提示：</strong>如果你手边有 Mac 与 Xcode，现在就可以从 GitHub 拉取源码编译安装到自己的 iPhone。
+      </div>
+
+      <div class="modal-actions">
+        <button class="btn btn-primary btn-full" type="button" id="ios-modal-ok">好，期待上架</button>
+        <a
+          class="btn btn-glass btn-full"
+          href="https://github.com/zhangshuaibao922/Nornir"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          查看 GitHub 源码仓库
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Subtle Apple-style download status toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
