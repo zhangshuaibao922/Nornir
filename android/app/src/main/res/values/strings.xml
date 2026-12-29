@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nornir</string>
+    <string name="notification_listener_label">Nornir 支付通知自动记账</string>
+    <string name="qs_tile_label">截屏记账</string>
+    <string name="shortcut_train_short">记一组</string>
+    <string name="shortcut_train_long">记录健身器械训练</string>
+    <string name="shortcut_meal_short">拍餐算卡</string>
+    <string name="shortcut_meal_long">拍照估算餐食热量</string>
+    <string name="shortcut_spend_short">记一笔</string>
+    <string name="shortcut_spend_long">快速记账或粘贴短信</string>
+</resources>

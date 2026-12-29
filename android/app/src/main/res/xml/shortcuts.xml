@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_train"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_train"
+        android:shortcutShortLabel="@string/shortcut_train_short"
+        android:shortcutLongLabel="@string/shortcut_train_long">
+        <intent
+            android:action="com.nornir.app.ACTION_QUICK_TRAIN"
+            android:targetPackage="com.nornir.app"
+            android:targetClass="com.nornir.app.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="quick_meal"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_meal"
+        android:shortcutShortLabel="@string/shortcut_meal_short"
+        android:shortcutLongLabel="@string/shortcut_meal_long">
+        <intent
+            android:action="com.nornir.app.ACTION_QUICK_MEAL"
+            android:targetPackage="com.nornir.app"
+            android:targetClass="com.nornir.app.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="quick_spend"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_spend"
+        android:shortcutShortLabel="@string/shortcut_spend_short"
+        android:shortcutLongLabel="@string/shortcut_spend_long">
+        <intent
+            android:action="com.nornir.app.ACTION_QUICK_SPEND"
+            android:targetPackage="com.nornir.app"
+            android:targetClass="com.nornir.app.MainActivity" />
+    </shortcut>
+</shortcuts>

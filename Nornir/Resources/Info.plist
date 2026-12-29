@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>zh_CN</string>
+	<key>CFBundleDisplayName</key>
+	<string>Nornir</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>用于在 Apple 日历中创建专属「Nornir 健身记录」日历并同步你的训练摘要。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>用于拍摄餐食照片估算卡路里、拍摄体态参考照估算体脂率，以及扫描食品条形码。</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>用于读取和对比你的日常活动能量目标。</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>用于将餐食热量与营养素、体重及体脂率记录同步写入「Apple 健康」。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>用于在 AI 助手中通过语音口述快速记录训练、饮食、体重与账单。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>用于将你在 AI 助手中的语音实时转为中文文字，方便免打字记录。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>用于从相册选择餐食照片、体态参考照或支付截图以估算热量、体脂或自动记账。</string>
+	<key>NornirCloudKitEnabled</key>
+	<false/>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+</dict>
+</plist>

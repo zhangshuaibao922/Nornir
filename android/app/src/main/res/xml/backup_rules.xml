@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Never back up encrypted API key material -->
+    <exclude domain="sharedpref" path="nornir_secure_keys.xml" />
+    <exclude domain="file" path="datastore/nornir_secure_keys.preferences_pb" />
+</full-backup-content>

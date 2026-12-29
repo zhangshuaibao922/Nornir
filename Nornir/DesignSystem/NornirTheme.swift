@@ -1,0 +1,280 @@
+import SwiftUI
+import UIKit
+
+enum NornirTheme {
+    private static func adaptive(
+        light: (CGFloat, CGFloat, CGFloat),
+        dark: (CGFloat, CGFloat, CGFloat)
+    ) -> Color {
+        Color(uiColor: UIColor { traits in
+            let c = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1.0)
+        })
+    }
+
+    // Module signature accents (restrained, Nordic-inspired; adaptive Light Mode WCAG AA >= 4.5:1 contrast)
+    static let trainAccent = adaptive(
+        light: (0.08, 0.45, 0.34), // #147357 — 5.7:1 on white, 4.5:1 on light glass
+        dark:  (0.18, 0.74, 0.57)  // luminous Nordic emerald on dark surfaces
+    )
+    /// WCAG AA accessible green fill for white-text primary buttons and selected date circles.
+    static let trainFilledAccent = adaptive(
+        light: (0.08, 0.45, 0.34),
+        dark:  (0.11, 0.54, 0.41)
+    )
+    static let mealsAccent = adaptive(
+        light: (0.67, 0.30, 0.02), // #AB4C05 — 5.5:1 on white, 4.5:1 on tinted glass
+        dark:  (0.95, 0.60, 0.24)  // warm amber glow on dark surfaces
+    )
+    static let spendAccent = adaptive(
+        light: (0.22, 0.33, 0.76), // #3854C2 — 6.6:1 on white, 4.7:1 on tinted glass
+        dark:  (0.42, 0.54, 0.96)  // bright slate indigo on dark surfaces
+    )
+
+    // Macro tints
+    static let proteinColor = Color.teal
+    static let carbsColor = Color.blue
+    static let fatColor = Color.orange
+
+    // Spacing grid (8pt baseline)
+    static let spacingXS: CGFloat = 6
+    static let spacingSM: CGFloat = 10
+    static let spacingMD: CGFloat = 16
+    static let spacingLG: CGFloat = 22
+
+    // Continuous corner radii
+    static let cardRadius: CGFloat = 20
+    static let controlRadius: CGFloat = 14
+
+    static func categoryColor(for token: String) -> Color {
+        switch token.lowercased() {
+        case "coral", "red": return Color(red: 0.90, green: 0.36, blue: 0.34)
+        case "teal": return Color(red: 0.14, green: 0.65, blue: 0.64)
+        case "indigo", "blue": return Color(red: 0.33, green: 0.44, blue: 0.88)
+        case "amber", "orange": return Color(red: 0.92, green: 0.57, blue: 0.16)
+        case "purple": return Color(red: 0.58, green: 0.38, blue: 0.86)
+        case "mint", "green": return Color(red: 0.18, green: 0.70, blue: 0.50)
+        case "sky": return Color(red: 0.18, green: 0.58, blue: 0.90)
+        default: return trainAccent
+        }
+    }
+}
+
+enum NornirMotion {
+    static func standard(reduceMotion: Bool) -> Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.18)
+            : .spring(response: 0.35, dampingFraction: 1.0)
+    }
+
+    static func snappy(reduceMotion: Bool) -> Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.15)
+            : .spring(response: 0.28, dampingFraction: 0.92)
+    }
+
+    static func celebrate(reduceMotion: Bool) -> Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.20)
+            : .spring(response: 0.38, dampingFraction: 0.80)
+    }
+}
+
+/// Content surface container adhering strictly to the iOS 26 layering rule:
+/// content cards stay clean & opaque/grouped — Liquid Glass is reserved for floating chrome.
+struct NornirCard<Content: View>: View {
+    let padding: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    init(padding: CGFloat = NornirTheme.spacingMD, @ViewBuilder content: @escaping () -> Content) {
+        self.padding = padding
+        self.content = content
+    }
+
+    var body: some View {
+        content()
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                Color(.secondarySystemGroupedBackground),
+                in: RoundedRectangle(cornerRadius: NornirTheme.cardRadius, style: .continuous)
+            )
+    }
+}
+
+struct NornirEmptyState: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+    let subtitle: String
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 32, weight: .medium))
+                .foregroundStyle(tint)
+                .frame(width: 56, height: 56)
+                .background(tint.opacity(0.12), in: Circle())
+
+            VStack(spacing: 4) {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .tint(tint)
+                    .padding(.top, 4)
+            }
+        }
+        .padding(.vertical, 20)
+        .padding(.horizontal, 18)
+        .frame(maxWidth: .infinity)
+        .background(
+            Color(.secondarySystemGroupedBackground),
+            in: RoundedRectangle(cornerRadius: NornirTheme.cardRadius, style: .continuous)
+        )
+    }
+}
+
+/// Apple Settings-style colored rounded-square icon badge (30x30pt, 8pt continuous radius).
+struct NornirSettingsIconBadge: View {
+    let systemName: String
+    let color: Color
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 30, height: 30)
+            .background(
+                color.gradient,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .accessibilityHidden(true)
+    }
+}
+
+enum DayKeyFormatter {
+    private static let calendar: Calendar = {
+        var cal = Calendar.current
+        cal.firstWeekday = 2 // Monday-first for cleaner fitness week rhythm
+        return cal
+    }()
+
+    static func dayKey(for date: Date) -> String {
+        let comps = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", comps.year ?? 2026, comps.month ?? 1, comps.day ?? 1)
+    }
+
+    static func date(from dayKey: String) -> Date? {
+        let parts = dayKey.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        var comps = DateComponents()
+        comps.year = parts[0]
+        comps.month = parts[1]
+        comps.day = parts[2]
+        return calendar.date(from: comps)
+    }
+
+    static func startOfDay(_ date: Date) -> Date {
+        calendar.startOfDay(for: date)
+    }
+
+    static func monthTitle(for date: Date) -> String {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "zh_CN")
+        fmt.dateFormat = "yyyy年M月"
+        return fmt.string(from: date)
+    }
+
+    static func shortDateTitle(for date: Date) -> String {
+        if calendar.isDateInToday(date) { return "今天" }
+        if calendar.isDateInYesterday(date) { return "昨天" }
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "zh_CN")
+        fmt.dateFormat = "M月d日 EEEE"
+        return fmt.string(from: date)
+    }
+
+    static func timeString(for date: Date) -> String {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "HH:mm"
+        return fmt.string(from: date)
+    }
+
+    /// ISO weekday: Monday = 1 ... Sunday = 7
+    static func isoWeekday(for date: Date) -> Int {
+        ((calendar.component(.weekday, from: date) + 5) % 7) + 1
+    }
+
+    static func weekStartDate(for date: Date) -> Date {
+        let dayStart = calendar.startOfDay(for: date)
+        let offset = isoWeekday(for: dayStart) - 1
+        return calendar.date(byAdding: .day, value: -offset, to: dayStart) ?? dayStart
+    }
+
+    static func weekStartKey(for date: Date) -> String {
+        dayKey(for: weekStartDate(for: date))
+    }
+
+    static func weekDates(for date: Date) -> [Date] {
+        let start = weekStartDate(for: date)
+        return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+    }
+
+    static func weekRangeLabel(for date: Date) -> String {
+        let start = weekStartDate(for: date)
+        let end = calendar.date(byAdding: .day, value: 6, to: start) ?? start
+        let fmt = DateFormatter()
+        fmt.dateFormat = "MM.dd"
+        return "\(fmt.string(from: start)) – \(fmt.string(from: end))"
+    }
+
+    static func weekRangeFullLabel(for date: Date) -> String {
+        let start = weekStartDate(for: date)
+        let end = calendar.date(byAdding: .day, value: 6, to: start) ?? start
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "zh_CN")
+        fmt.dateFormat = "M月d日"
+        return "\(fmt.string(from: start)) — \(fmt.string(from: end))"
+    }
+
+    static func monthDayLabel(for date: Date) -> String {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "zh_CN")
+        fmt.dateFormat = "M月d日"
+        return fmt.string(from: date)
+    }
+
+    static func weekdayShortLabel(for isoWeekday: Int) -> String {
+        let labels = ["一", "二", "三", "四", "五", "六", "日"]
+        guard isoWeekday >= 1 && isoWeekday <= 7 else { return "一" }
+        return labels[isoWeekday - 1]
+    }
+
+    static func weekdayFullLabel(for isoWeekday: Int) -> String {
+        "周\(weekdayShortLabel(for: isoWeekday))"
+    }
+
+    static func formatDurationMMSS(_ seconds: Int) -> String {
+        let clamped = max(0, seconds)
+        let hrs = clamped / 3600
+        let mins = (clamped % 3600) / 60
+        let secs = clamped % 60
+        if hrs > 0 {
+            return String(format: "%d:%02d:%02d", hrs, mins, secs)
+        }
+        return String(format: "%02d:%02d", mins, secs)
+    }
+}

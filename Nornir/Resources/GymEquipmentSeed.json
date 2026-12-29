@@ -1,0 +1,640 @@
+{
+  "version": 2,
+  "categories": [
+    {
+      "id": "cat-warmup",
+      "name": "热身",
+      "englishName": "Warm-up",
+      "symbolName": "flame.fill",
+      "colorToken": "amber",
+      "sortOrder": 0
+    },
+    {
+      "id": "cat-chest",
+      "name": "胸部",
+      "englishName": "Chest",
+      "symbolName": "figure.strengthtraining.traditional",
+      "colorToken": "coral",
+      "sortOrder": 1
+    },
+    {
+      "id": "cat-back",
+      "name": "背部",
+      "englishName": "Back",
+      "symbolName": "figure.rowing",
+      "colorToken": "teal",
+      "sortOrder": 2
+    },
+    {
+      "id": "cat-legs",
+      "name": "腿部",
+      "englishName": "Legs",
+      "symbolName": "figure.step.training",
+      "colorToken": "indigo",
+      "sortOrder": 3
+    },
+    {
+      "id": "cat-shoulders",
+      "name": "肩部",
+      "englishName": "Shoulders",
+      "symbolName": "figure.arms.open",
+      "colorToken": "amber",
+      "sortOrder": 4
+    },
+    {
+      "id": "cat-arms",
+      "name": "手臂",
+      "englishName": "Arms",
+      "symbolName": "dumbbell.fill",
+      "colorToken": "purple",
+      "sortOrder": 5
+    },
+    {
+      "id": "cat-core",
+      "name": "核心",
+      "englishName": "Core",
+      "symbolName": "figure.core.training",
+      "colorToken": "mint",
+      "sortOrder": 6
+    },
+    {
+      "id": "cat-cardio",
+      "name": "有氧",
+      "englishName": "Cardio",
+      "symbolName": "figure.run",
+      "colorToken": "sky",
+      "sortOrder": 7
+    },
+    {
+      "id": "cat-stretch",
+      "name": "拉伸",
+      "englishName": "Stretch",
+      "symbolName": "figure.cooldown",
+      "colorToken": "purple",
+      "sortOrder": 8
+    }
+  ],
+  "equipments": [
+    {
+      "id": "eq-chest-press-machine",
+      "categoryId": "cat-chest",
+      "name": "坐姿推胸机",
+      "aliases": "Chest Press, 悍马推胸, 固定推胸",
+      "symbolName": "figure.strengthtraining.traditional",
+      "defaultUnit": "kg",
+      "defaultIncrement": 5.0,
+      "isBodyweight": false,
+      "sortOrder": 1
+    },
+    {
+      "id": "eq-pec-deck",
+      "categoryId": "cat-chest",
+      "name": "蝴蝶机夹胸",
+      "aliases": "Pec Deck, 坐姿夹胸",
+      "symbolName": "figure.strengthtraining.traditional",
+      "defaultUnit": "kg",
+      "defaultIncrement": 5.0,
+      "isBodyweight": false,
+      "sortOrder": 2
+    },
+    {
+      "id": "eq-smith-incline",
+      "categoryId": "cat-chest",
+      "name": "史密斯上斜卧推",
+      "aliases": "Smith Incline Press, 史密斯推胸",
+      "symbolName": "figure.strengthtraining.traditional",
+      "defaultUnit": "kg",
+      "defaultIncrement": 2.5,
+      "isBodyweight": false,
+      "sortOrder": 3
+    },
+    {
+      "id": "eq-barbell-bench",
+      "categoryId": "cat-chest",
+      "name": "杠铃平板卧推",
+      "aliases": "Barbell Bench Press, 卧推架",
+      "symbolName": "figure.strengthtraining.traditional",
+      "defaultUnit": "kg",
+      "defaultIncrement": 2.5,
+      "isBodyweight": false,
+      "sortOrder": 4
+    },
+    {
+      "id": "eq-cable-fly",
+      "categoryId": "cat-chest",
+      "name": "龙门架绳索夹胸",
+      "aliases": "Cable Fly, 高位夹胸, 低位夹胸",
+      "symbolName": "figure.strengthtraining.traditional",
+      "defaultUnit": "kg",
+      "defaultIncrement": 2.5,
+      "isBodyweight": false,
+      "sortOrder": 5
+    },
+    {
+      "id": "eq-incline-plate-press",
+      "categoryId": "cat-chest",
+      "name": "挂片上斜推胸机",
+      "aliases": "Hammer Strength Incline, 悍马上斜",
+      "symbolName": "figure.strengthtraining.traditional",
+      "defaultUnit": "kg",
+      "defaultIncrement": 5.0,
+      "isBodyweight": false,
+      "sortOrder": 6
+    },
+    {
+      "id": "eq-lat-pulldown",
+      "categoryId": "cat-back",
+      "name": "高位下拉机",
+      "aliases": "Lat Pulldown, 宽握下拉",
+      "symbolName": "figure.rowing",
+      "defaultUnit": "kg",
+      "defaultIncrement": 5.0,
+      "isBodyweight": false,
+      "sortOrder": 1
+    },
+    {
+      "id": "eq-seated-cable-row",
+      "categoryId": "cat-back",
+      "name": "坐姿绳索划船机",
+      "aliases": "Seated Cable Row, 坐姿划船",
+      "symbolName": "figure.rowing",
+      "defaultUnit": "kg",
+      "defaultIncrement": 5.0,
+      "isBodyweight": false,
+      "sortOrder": 2
+    },
+    {
+      "id": "eq-chest-supported-row",
+      "categoryId": "cat-back",
+      "name": "俯身靠胸划船机",
+      "aliases": "T-Bar Row, 悍马划船, 固定划船机",
+      "symbolName": "figure.rowing",
+      "defaultUnit": "kg",
+      "defaultIncrement": 5.0,
+      "isBodyweight": false,
+      "sortOrder": 3
+    },
+    {
+      "id": "eq-assisted-pullup",
+      "categoryId": "cat-back",
+      "name": "助力引体向上机",
+      "aliases": "Assisted Pull-Up, 引体架",
+      "symbolName": "figure.rowing",
+      "defaultUnit": "kg",
+      "defaultIncrement": 5.0,
+      "isBodyweight": false,
+      "sortOrder": 4
+    },
+    {
+      "id": "eq-straight-arm-pulldown",
+      "categoryId": "cat-back",
+      "name": "龙门架直臂下压",
+      "aliases": "Straight Arm Pulldown",
+      "symbolName": "figure.rowing",
+      "defaultUnit": "kg",
+      "defaultIncrement": 2.5,
+      "isBodyweight": false,
+      "sortOrder": 5
+    },
+    {
+      "id": "eq-leg-press",
+      "categoryId": "cat-legs",
+      "name": "倒蹬机",
+      "aliases": "Leg Press, 45度倒蹬",
+      "symbolName": "figure.step.training",
+      "defaultUnit": "kg",
+      "defaultIncrement": 10.0,
+      "isBodyweight": false,
+      "sortOrder": 1
+    },
+    {
+      "id": "eq-hack-squat",
+      "categoryId": "cat-legs",
+      "name": "哈克深蹲机",
+      "aliases": "Hack Squat",
+      "symbolName": "figure.step.training",
+      "defaultUnit": "kg",
+      "defaultIncrement": 10.0,
+      "isBodyweight": false,
+      "sortOrder": 2
+    },
+    {
+      "id": "eq-leg-extension",
+      "categoryId": "cat-legs",
+      "name": "坐姿腿屈伸机",
+      "aliases": "Leg Extension, 股四头肌器械",
+      "symbolName": "figure.step.training",
+      "defaultUnit": "kg",
+      "defaultIncrement": 5.0,
+      "isBodyweight": false,
+      "sortOrder": 3
+    },
+    {
+      "id": "eq-leg-curl",
+      "categoryId": "cat-legs",
+      "name": "俯卧/坐姿腿弯举机",
+      "aliases": "Leg Curl, 腘绳肌器械",
+      "symbolName": "figure.step.training",
+      "defaultUnit": "kg",
+      "defaultIncrement": 5.0,
+      "isBodyweight": false,
+      "sortOrder": 4
+    },
+    {
+      "id": "eq-smith-squat",
+      "categoryId": "cat-legs",
+      "name": "史密斯深蹲",
+      "aliases": "Smith Squat",
+      "symbolName": "figure.step.training",
+      "defaultUnit": "kg",
+      "defaultIncrement": 5.0,
+      "isBodyweight": false,
+      "sortOrder": 5
+    },
+    {
+      "id": "eq-hip-abductor",
+      "categoryId": "cat-legs",
+      "name": "髋外展/内收机",
+      "aliases": "Hip Abductor, 坐姿分腿机",
+      "symbolName": "figure.step.training",
+      "defaultUnit": "kg",
+      "defaultIncrement": 5.0,
+      "isBodyweight": false,
+      "sortOrder": 6
+    },
+    {
+      "id": "eq-calf-raise",
+      "categoryId": "cat-legs",
+      "name": "提踵机",
+      "aliases": "Calf Raise, 坐姿提踵, 站姿提踵",
+      "symbolName": "figure.step.training",
+      "defaultUnit": "kg",
+      "defaultIncrement": 5.0,
+      "isBodyweight": false,
+      "sortOrder": 7
+    },
+    {
+      "id": "eq-shoulder-press-machine",
+      "categoryId": "cat-shoulders",
+      "name": "坐姿推肩机",
+      "aliases": "Shoulder Press Machine, 固定推举",
+      "symbolName": "figure.arms.open",
+      "defaultUnit": "kg",
+      "defaultIncrement": 5.0,
+      "isBodyweight": false,
+      "sortOrder": 1
+    },
+    {
+      "id": "eq-lateral-raise-machine",
+      "categoryId": "cat-shoulders",
+      "name": "器械侧平举机",
+      "aliases": "Lateral Raise Machine, 中束器械",
+      "symbolName": "figure.arms.open",
+      "defaultUnit": "kg",
+      "defaultIncrement": 2.5,
+      "isBodyweight": false,
+      "sortOrder": 2
+    },
+    {
+      "id": "eq-rear-delt-fly",
+      "categoryId": "cat-shoulders",
+      "name": "蝴蝶机反向飞鸟",
+      "aliases": "Rear Delt Fly, 后束器械",
+      "symbolName": "figure.arms.open",
+      "defaultUnit": "kg",
+      "defaultIncrement": 2.5,
+      "isBodyweight": false,
+      "sortOrder": 3
+    },
+    {
+      "id": "eq-cable-face-pull",
+      "categoryId": "cat-shoulders",
+      "name": "龙门架面拉",
+      "aliases": "Face Pull, 绳索面拉",
+      "symbolName": "figure.arms.open",
+      "defaultUnit": "kg",
+      "defaultIncrement": 2.5,
+      "isBodyweight": false,
+      "sortOrder": 4
+    },
+    {
+      "id": "eq-dumbbell-lateral",
+      "categoryId": "cat-shoulders",
+      "name": "哑铃侧平举",
+      "aliases": "Dumbbell Lateral Raise",
+      "symbolName": "figure.arms.open",
+      "defaultUnit": "kg",
+      "defaultIncrement": 2.0,
+      "isBodyweight": false,
+      "sortOrder": 5
+    },
+    {
+      "id": "eq-preacher-curl-machine",
+      "categoryId": "cat-arms",
+      "name": "牧师凳弯举机",
+      "aliases": "Preacher Curl, 二头弯举机",
+      "symbolName": "dumbbell.fill",
+      "defaultUnit": "kg",
+      "defaultIncrement": 2.5,
+      "isBodyweight": false,
+      "sortOrder": 1
+    },
+    {
+      "id": "eq-cable-tricep-pushdown",
+      "categoryId": "cat-arms",
+      "name": "龙门架绳索下压",
+      "aliases": "Tricep Pushdown, 三头下压",
+      "symbolName": "dumbbell.fill",
+      "defaultUnit": "kg",
+      "defaultIncrement": 2.5,
+      "isBodyweight": false,
+      "sortOrder": 2
+    },
+    {
+      "id": "eq-dip-machine",
+      "categoryId": "cat-arms",
+      "name": "坐姿臂屈伸机",
+      "aliases": "Seated Dip Machine, 三头臂屈伸",
+      "symbolName": "dumbbell.fill",
+      "defaultUnit": "kg",
+      "defaultIncrement": 5.0,
+      "isBodyweight": false,
+      "sortOrder": 3
+    },
+    {
+      "id": "eq-cable-bicep-curl",
+      "categoryId": "cat-arms",
+      "name": "龙门架绳索弯举",
+      "aliases": "Cable Curl",
+      "symbolName": "dumbbell.fill",
+      "defaultUnit": "kg",
+      "defaultIncrement": 2.5,
+      "isBodyweight": false,
+      "sortOrder": 4
+    },
+    {
+      "id": "eq-ab-crunch-machine",
+      "categoryId": "cat-core",
+      "name": "坐姿卷腹机",
+      "aliases": "Ab Crunch Machine, 腹肌器械",
+      "symbolName": "figure.core.training",
+      "defaultUnit": "kg",
+      "defaultIncrement": 5.0,
+      "isBodyweight": false,
+      "sortOrder": 1
+    },
+    {
+      "id": "eq-roman-chair",
+      "categoryId": "cat-core",
+      "name": "罗马椅山羊挺身",
+      "aliases": "Roman Chair, 背伸展",
+      "symbolName": "figure.core.training",
+      "defaultUnit": "kg",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 2
+    },
+    {
+      "id": "eq-captains-chair",
+      "categoryId": "cat-core",
+      "name": "悬垂举腿架",
+      "aliases": "Captain's Chair, 抬腿架",
+      "symbolName": "figure.core.training",
+      "defaultUnit": "kg",
+      "defaultIncrement": 2.5,
+      "isBodyweight": true,
+      "sortOrder": 3
+    },
+    {
+      "id": "eq-treadmill",
+      "categoryId": "cat-cardio",
+      "name": "跑步机",
+      "aliases": "Treadmill, 爬坡走",
+      "symbolName": "figure.run",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 1
+    },
+    {
+      "id": "eq-stairmaster",
+      "categoryId": "cat-cardio",
+      "name": "爬楼机",
+      "aliases": "StairMaster, 登山机",
+      "symbolName": "figure.stair.stepper",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 2
+    },
+    {
+      "id": "eq-elliptical",
+      "categoryId": "cat-cardio",
+      "name": "椭圆机",
+      "aliases": "Elliptical",
+      "symbolName": "figure.elliptical",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 3
+    },
+    {
+      "id": "eq-rowing-erg",
+      "categoryId": "cat-cardio",
+      "name": "风阻划船机",
+      "aliases": "Concept2, Rowing Machine",
+      "symbolName": "figure.indoor.rowing",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 4
+    },
+    {
+      "id": "eq-spin-bike",
+      "categoryId": "cat-cardio",
+      "name": "动感单车 / 健身车",
+      "aliases": "Spin Bike, 功率车, 室内单车",
+      "symbolName": "figure.indoor.cycle",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 5
+    },
+    {
+      "id": "eq-jump-rope",
+      "categoryId": "cat-cardio",
+      "name": "跳绳 / 自由有氧",
+      "aliases": "Jump Rope, HIIT, 户外跑, 操课",
+      "symbolName": "figure.jumprope",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 6
+    },
+    {
+      "id": "eq-warmup-general",
+      "categoryId": "cat-warmup",
+      "name": "综合热身打卡",
+      "aliases": "快速热身, 全身热身, Warm-up",
+      "symbolName": "flame.fill",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 1
+    },
+    {
+      "id": "eq-warmup-dynamic",
+      "categoryId": "cat-warmup",
+      "name": "全身动态热身",
+      "aliases": "关节绕环, 开合跳, Dynamic Warm-up",
+      "symbolName": "figure.mixed.cardio",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 2
+    },
+    {
+      "id": "eq-warmup-shoulder",
+      "categoryId": "cat-warmup",
+      "name": "肩袖与上肢激活",
+      "aliases": "弹力带绕肩, 招财猫, Shoulder Mobility",
+      "symbolName": "figure.arms.open",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 3
+    },
+    {
+      "id": "eq-warmup-hips",
+      "categoryId": "cat-warmup",
+      "name": "动态开髋与下肢激活",
+      "aliases": "徒手深蹲, 弓箭步热身, Hip Mobility",
+      "symbolName": "figure.step.training",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 4
+    },
+    {
+      "id": "eq-warmup-foam",
+      "categoryId": "cat-warmup",
+      "name": "热身泡沫轴放松",
+      "aliases": "Foam Roller, 筋膜激活",
+      "symbolName": "figure.roll",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 5
+    },
+    {
+      "id": "eq-stretch-general",
+      "categoryId": "cat-stretch",
+      "name": "全身拉伸打卡",
+      "aliases": "快速拉伸, 练后放松, Cool-down",
+      "symbolName": "figure.cooldown",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 1
+    },
+    {
+      "id": "eq-stretch-chest",
+      "categoryId": "cat-stretch",
+      "name": "胸部与前肩拉伸",
+      "aliases": "胸肌拉伸, 门框拉伸, Chest Stretch",
+      "symbolName": "figure.cooldown",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 2
+    },
+    {
+      "id": "eq-stretch-back",
+      "categoryId": "cat-stretch",
+      "name": "背部与背阔肌拉伸",
+      "aliases": "猫牛式, 婴儿式, 背部拉伸, Back Stretch",
+      "symbolName": "figure.cooldown",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 3
+    },
+    {
+      "id": "eq-stretch-shoulder",
+      "categoryId": "cat-stretch",
+      "name": "肩颈与上背拉伸",
+      "aliases": "斜方肌拉伸, 肩部放松, Shoulder Stretch",
+      "symbolName": "figure.cooldown",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 4
+    },
+    {
+      "id": "eq-stretch-legs",
+      "categoryId": "cat-stretch",
+      "name": "大腿前后侧拉伸",
+      "aliases": "股四头肌, 腘绳肌, 腿部拉伸, Leg Stretch",
+      "symbolName": "figure.cooldown",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 5
+    },
+    {
+      "id": "eq-stretch-hips",
+      "categoryId": "cat-stretch",
+      "name": "臀部与髋屈肌拉伸",
+      "aliases": "鸽子式, 翘腿拉伸, Hip Stretch",
+      "symbolName": "figure.cooldown",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 6
+    },
+    {
+      "id": "eq-stretch-calves",
+      "categoryId": "cat-stretch",
+      "name": "小腿与足底放松",
+      "aliases": "腓肠肌拉伸, 跟腱拉伸, Calf Stretch",
+      "symbolName": "figure.cooldown",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 7
+    },
+    {
+      "id": "eq-stretch-arms",
+      "categoryId": "cat-stretch",
+      "name": "手臂二三头肌拉伸",
+      "aliases": "过头三头拉伸, 前臂放松, Arm Stretch",
+      "symbolName": "figure.cooldown",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 8
+    },
+    {
+      "id": "eq-stretch-core",
+      "categoryId": "cat-stretch",
+      "name": "腹部与腰椎放松",
+      "aliases": "眼镜蛇式, 脊柱扭转, Core Stretch",
+      "symbolName": "figure.cooldown",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 9
+    },
+    {
+      "id": "eq-stretch-foam-roller",
+      "categoryId": "cat-stretch",
+      "name": "泡沫轴 / 筋膜枪放松",
+      "aliases": "Foam Roller, Fascia Gun, 筋膜放松",
+      "symbolName": "figure.roll",
+      "defaultUnit": "min",
+      "defaultIncrement": 5.0,
+      "isBodyweight": true,
+      "sortOrder": 10
+    }
+  ]
+}
