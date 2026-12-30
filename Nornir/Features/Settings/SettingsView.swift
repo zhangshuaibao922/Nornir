@@ -86,8 +86,17 @@ struct SettingsView: View {
                     }
                 }
 
-                // 2. Appearance & Navigation (Launch Tab + Custom Bottom Tab Order)
+                // 2. Appearance & Navigation (Language + Launch Tab + Custom Bottom Tab Order)
                 Section("外观与导航") {
+                    NavigationLink(value: SettingsDestination.language) {
+                        SettingsRowLabel(
+                            title: "语言",
+                            value: config.appLanguage.shortSummaryLabel,
+                            symbol: "globe",
+                            tint: .cyan
+                        )
+                    }
+
                     NavigationLink(value: SettingsDestination.navigation) {
                         SettingsRowLabel(
                             title: "启动页面与底部导航",
@@ -142,7 +151,7 @@ struct SettingsView: View {
                     NavigationLink(value: SettingsDestination.spendBudget) {
                         SettingsRowLabel(
                             title: "账单与预算",
-                            value: "¥\(Int(config.monthlyBudget).formatted())",
+                            value: "\(config.currencySymbol)\(Int(config.monthlyBudget).formatted())",
                             symbol: "creditcard.fill",
                             tint: NornirTheme.spendAccent
                         )
@@ -318,6 +327,8 @@ struct SettingsView: View {
                     AIConfigDetailView()
                 case .aiPermissions:
                     AIDataPermissionsView()
+                case .language:
+                    LanguageSettingsView()
                 case .navigation:
                     NavigationCustomizationView()
                 case .trainPreferences:
@@ -773,6 +784,46 @@ private struct TrainPreferencesView: View {
     }
 }
 
+// MARK: - 2.5 Language Settings Sub-page (zh-Hans / zh-Hant / English / 日本語)
+
+private struct LanguageSettingsView: View {
+    @State private var config = AIConfigStore.shared
+    @State private var hapticCount = 0
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(AppLanguage.allCases) { lang in
+                    Button {
+                        config.appLanguage = lang
+                        hapticCount += 1
+                    } label: {
+                        HStack {
+                            Text(lang.pickerLabel)
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            if config.appLanguage == lang {
+                                Image(systemName: "checkmark")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NornirTheme.trainAccent)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            } header: {
+                Text("应用语言")
+            } footer: {
+                Text("切换语言后立即生效，器械名称、界面与 AI 回复语言将自动同步。")
+            }
+        }
+        .navigationTitle("语言")
+        .navigationBarTitleDisplayMode(.inline)
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: hapticCount)
+    }
+}
+
 // MARK: - 5. Meals Goal Sub-page
 
 private struct MealsGoalView: View {
@@ -801,6 +852,14 @@ private struct MealsGoalView: View {
             } footer: {
                 Text("用于饮食首页的今日热量圆环和蛋白质进度条计算。")
             }
+
+            Section {
+                Toggle("运动消耗计入饮食预算", isOn: $config.includeWorkoutCaloriesInBudget)
+            } header: {
+                Text("训练与饮食联动")
+            } footer: {
+                Text("开启后，当日训练消耗的热量（有氧与力量估算）会自动折算进饮食可摄入额度，并在饮食页同步显示运动消耗与净摄入热量。")
+            }
         }
         .navigationTitle("饮食目标")
         .navigationBarTitleDisplayMode(.inline)
@@ -820,8 +879,14 @@ private struct SpendBudgetView: View {
     var body: some View {
         Form {
             Section {
+                Picker("货币单位", selection: $config.appCurrency) {
+                    ForEach(AppCurrency.allCases) { curr in
+                        Text(curr.displayName).tag(curr)
+                    }
+                }
+
                 HStack {
-                    Text("每月预算 (¥)")
+                    Text("\(L10n.t("月度预算")) (\(config.currencySymbol))")
                     Spacer()
                     TextField("5000", value: $config.monthlyBudget, format: .number)
                         .keyboardType(.decimalPad)
@@ -903,14 +968,14 @@ private struct DataPrivacyDetailView: View {
     var body: some View {
         Form {
             Section("本地存储与架构") {
-                LabeledContent("个人数据存储", value: "本机 SwiftData")
+                LabeledContent("个人数据存储", value: CloudKitAvailability.isEnabledInBuild ? "本机 + 个人私有 iCloud" : "本机 SwiftData")
                 LabeledContent("云端器械库", value: "Apple CloudKit 公共库")
                 LabeledContent("API Key 存储", value: "iOS 系统钥匙串")
                 LabeledContent("当前 AI 直连地址", value: config.snapshot.displayHost)
             }
 
             Section("隐私说明") {
-                Text("你的全部账单、餐食、身体与健身记录默认仅保存在本机。未配置任何 AI Key 时，训练、周计划、身体趋势、手动/扫码记餐与离线记账均可完整使用。\n\n当你主动触发 AI 助手、拍照识餐或拍照估体脂时，仅完成该请求所需的消息或图片会由本机直连你配置的第三方 AI 服务商，不经过任何开发者中转服务器。")
+                Text("你的全部账单、餐食、身体与健身记录仅保存在本机及你的个人私有 iCloud（未登录 iCloud 时仅存本机）。未配置任何 AI Key 时，训练、周计划、身体趋势、手动/扫码记餐与离线记账均可完整使用。\n\n当你主动触发 AI 助手、拍照识餐或拍照估体脂时，仅完成该请求所需的消息或图片会由本机直连你配置的第三方 AI 服务商，不经过任何开发者中转服务器。\n\n餐食热量、营养素与体脂估算结果仅供日常个人健康记录参考，不构成医疗诊断或治疗建议。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

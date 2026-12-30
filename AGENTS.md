@@ -30,3 +30,7 @@ Before editing UI or interactions, read:
 4. **Verification**:
    - Regenerate project after adding/removing files via `xcodegen generate`.
    - Verify with `xcodebuild build` and `xcodebuild test` against iOS Simulator.
+5. **Dual-Platform Release & Update Runbook (Mandatory Confirmation Gates)**:
+   - For ANY app version update, APK/iOS release build, website update/deploy, CloudKit schema deploy, or TestFlight/App Store/Google Play submission, ALWAYS follow `docs/RELEASE-UPDATE-GUIDE.md`.
+   - ALWAYS pause at each confirmation gate (version/scope, build/asset review, CloudKit Production, website deploy, store submission, Git commit/push) and obtain explicit user confirmation before executing irreversible or external-facing actions.
+   - NEVER archive/upload iOS App Store builds using a Beta Xcode toolchain; explicitly use the public GM Xcode (`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`).

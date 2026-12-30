@@ -17,6 +17,9 @@ abstract class SyncSharedSeedTask : DefaultTask() {
     @get:InputFile
     abstract val sourceFile: RegularFileProperty
 
+    @get:InputFile
+    abstract val l10nFile: RegularFileProperty
+
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
 
@@ -25,11 +28,13 @@ abstract class SyncSharedSeedTask : DefaultTask() {
         val outDir = outputDir.get().asFile
         outDir.mkdirs()
         sourceFile.get().asFile.copyTo(outDir.resolve("GymEquipmentSeed.json"), overwrite = true)
+        l10nFile.get().asFile.copyTo(outDir.resolve("NornirL10n.json"), overwrite = true)
     }
 }
 
 val syncSharedSeedTask = tasks.register<SyncSharedSeedTask>("syncSharedGymEquipmentSeed") {
     sourceFile.set(rootProject.file("../Nornir/Resources/GymEquipmentSeed.json"))
+    l10nFile.set(rootProject.file("../Nornir/Resources/NornirL10n.json"))
     outputDir.set(layout.buildDirectory.dir("generated/nornirSeedAssets"))
 }
 
@@ -45,6 +50,10 @@ android {
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    androidResources {
+        localeFilters += listOf("en", "zh-rCN", "zh-rTW", "zh-rHK", "ja")
     }
 
     buildTypes {

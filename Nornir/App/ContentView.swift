@@ -39,8 +39,11 @@ struct ContentView: View {
             }
         }
         .tint(activeTab.tint)
+        .environment(\.locale, config.resolvedLocale)
+        .id(config.resolvedLanguage.rawValue)
         .sheet(item: $settingsPresentation) { presentation in
             SettingsView(initialDestination: presentation.initialDestination)
+                .environment(\.locale, config.resolvedLocale)
         }
         .sheet(isPresented: $showAIAssistant) {
             AIAssistantSheet(
@@ -48,6 +51,7 @@ struct ContentView: View {
                 selectedDate: $sharedDate,
                 onOpenSettings: { openSettings(destination: .aiConfig) }
             )
+            .environment(\.locale, config.resolvedLocale)
         }
         .onOpenURL { url in
             handleDeepLink(url)
@@ -79,7 +83,8 @@ struct ContentView: View {
                 onOpenAssistant: { showAIAssistant = true },
                 onOpenSettings: { openSettings() },
                 onOpenAISettings: { openSettings(destination: .aiConfig) },
-                onOpenMealsGoal: { openSettings(destination: .mealsGoal) }
+                onOpenMealsGoal: { openSettings(destination: .mealsGoal) },
+                onOpenTrain: { activeTab = .train }
             )
         case .spend:
             SpendView(

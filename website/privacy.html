@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>隐私政策 / Privacy Policy — Nornir 诺伦</title>
+  <meta name="description" content="Nornir（诺伦）隐私政策：零开发者中转服务器、本机与个人私有 iCloud 存储、BYOK 第三方 AI 明确授权与 Apple 健康数据保护说明。" />
+  <meta name="theme-color" content="#F5F5F7" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+  <link rel="icon" type="image/png" href="./assets/favicon.png" />
+  <link rel="apple-touch-icon" href="./assets/favicon.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="nav-shell" id="top-nav">
+    <div class="nav-inner">
+      <a class="nav-brand" href="./index.html" aria-label="返回 Nornir 诺伦首页">
+        <img class="brand-icon icon-light" src="./assets/app-icon.png" alt="Nornir 图标" width="28" height="28" />
+        <img class="brand-icon icon-dark" src="./assets/app-icon-dark.png" alt="" aria-hidden="true" width="28" height="28" />
+        <span class="brand-title">Nornir <span class="brand-cn">诺伦</span></span>
+      </a>
+
+      <nav class="nav-links" aria-label="页面导航">
+        <a href="./index.html">首页</a>
+        <a href="#zh">中文版</a>
+        <a href="#en">English</a>
+        <a href="./support.html">技术支持</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button class="icon-btn" id="theme-toggle" type="button" aria-label="切换浅色或深色外观" title="切换外观">
+          <svg class="sun-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l1.41-1.41M19.07 4.93l1.41-1.41"></path>
+          </svg>
+          <svg class="moon-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+        <a class="nav-pill-cta" href="./index.html">返回官网</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="doc-main">
+    <div class="container doc-container">
+      <div class="doc-header">
+        <p class="eyebrow">PRIVACY POLICY · ZERO-SERVER ARCHITECTURE</p>
+        <h1 class="doc-title">Nornir（诺伦）隐私政策</h1>
+        <p class="doc-meta">最后更新日期 / Last Updated：2026-12-30 · 适用于 Nornir iOS 及 Android 应用</p>
+        <div class="doc-lang-pills">
+          <a class="doc-pill" href="#zh">简体中文</a>
+          <a class="doc-pill" href="#en">English Version</a>
+          <a class="doc-pill" href="./support.html">技术支持 / Support</a>
+        </div>
+      </div>
+
+      <!-- SUMMARY HIGHLIGHTS -->
+      <section class="doc-summary-grid" aria-label="隐私核心承诺">
+        <div class="doc-summary-card">
+          <span class="doc-badge badge-emerald">零开发者服务器</span>
+          <h2>不收集、不追踪、不售卖</h2>
+          <p>开发者不运营任何用户数据后端，不接入广告 SDK、第三方统计分析或跨应用追踪（NSPrivacyTracking = false）。</p>
+        </div>
+        <div class="doc-summary-card">
+          <span class="doc-badge badge-cobalt">本机 + 个人私有 iCloud</span>
+          <h2>你的数据只属于你</h2>
+          <p>训练、饮食、身体与账单数据仅保存在你的设备本机及个人私有 iCloud（CloudKit Private DB），开发者无法读取。</p>
+        </div>
+        <div class="doc-summary-card">
+          <span class="doc-badge badge-amber">自带 Key（BYOK）直连</span>
+          <h2>每次启用 AI 均需知情同意</h2>
+          <p>不填任何 API Key 即可完整使用全部核心功能；启用自带 AI 服务商时由本机加密直连，密钥仅存系统钥匙串。</p>
+        </div>
+      </section>
+
+      <!-- CHINESE SECTION -->
+      <article class="doc-card" id="zh">
+        <h2>一、核心原则与开发者不收集的数据</h2>
+        <p>Nornir（诺伦）坚持「本地优先、零中转服务器」架构。我们<strong>不要求注册账号</strong>，不收集你的姓名、手机号、邮箱、位置、设备广告标识符（IDFA），也不向开发者自有服务器上传你的训练日志、餐食照片、体重体脂或账单明细。</p>
+
+        <h2>二、数据存储与同步方式</h2>
+        <ul>
+          <li><strong>本机与个人私有 iCloud（iOS）</strong>：你的训练记录、周计划、餐食及照片、身体指标和账单数据通过 Apple SwiftData 存储在设备本机；当你开启 iCloud 并登录 Apple 账户时，系统会通过 Apple CloudKit 私有数据库（Private Database）在你的多台 Apple 设备间自动同步。该私有空间归属你本人 Apple 账户，开发者无权查看或访问。</li>
+          <li><strong>公共器械目录（CloudKit Public DB）</strong>：App 仅以只读方式从 Apple CloudKit 公共库拉取通用健身房器械名称与分类，不携带任何个人身份或训练数据。</li>
+          <li><strong>系统安全密钥存储</strong>：如果你选择配置第三方 AI API Key，该密钥仅加密存储在 iOS 系统钥匙串（Keychain）或 Android Keystore 中，绝不写入明文日志或上传给开发者。</li>
+          <li><strong>桌面组件与 App Group</strong>：iOS 主应用与「小诺伦」桌面组件仅通过本机 App Group（<code>group.com.nornir.app</code>）共享今日训练与饭点快照，全部留在设备本地。</li>
+        </ul>
+
+        <h2>三、可选第三方直连服务说明</h2>
+        <ul>
+          <li><strong>用户自配第三方 AI 服务（BYOK）</strong>：仅当你主动在设置中填入自己选择的 OpenAI 兼容服务商（如 OpenAI、DeepSeek、火山方舟/豆包或自建接口）并触发「AI 助手」「拍照算卡路里」或「拍照估体脂」时，App 会先弹出明确的<strong>知情同意确认框</strong>（写明服务商名称），经你同意后将本次请求所需的文本或压缩图片由设备<strong>直接发送</strong>至你指定的服务商接口。该数据处理受你所选服务商的隐私政策约束。你可以随时在「设置 → 数据访问权限」中按模块关闭 AI 读取/写入权限，或随时清除 API Key。</li>
+          <li><strong>食品条形码查询（Open Food Facts）</strong>：当你主动扫描包装食品条形码且本机历史无记录时，App 仅向公开开源数据库 <code>world.openfoodfacts.org</code> 发送该条形码数字以查询营养成分，不附带任何个人身份信息。</li>
+        </ul>
+
+        <h2>四、系统权限使用说明</h2>
+        <ul>
+          <li><strong>Apple 健康（HealthKit） / Health Connect</strong>：仅在你主动开启健康同步开关并授权后，用于将餐食热量、三大营养素（蛋白质/碳水/脂肪）、体重和体脂率写入「Apple 健康」。Nornir 绝不会将任何健康数据用于广告、营销或数据转售，也不会在未经你同意的情况下分享给第三方。<em>餐食热量与体脂估算结果仅供日常个人健康记录参考，不构成医疗诊断或治疗建议。</em></li>
+          <li><strong>相机与照片图库</strong>：用于拍摄或选取餐食照、体态参考照、支付截屏或扫描条形码。支付截屏记账默认优先使用系统本机 Vision OCR 离线解析。</li>
+          <li><strong>日历（EventKit）</strong>：仅在你开启日历同步后，在你的 Apple 日历中创建/更新「Nornir 健身记录」专属日历摘要。</li>
+          <li><strong>麦克风与语音识别</strong>：仅在你按住 AI 助手语音按钮时用于实时语音转文字，不在后台录音。</li>
+          <li><strong>本地通知</strong>：用于组间休息倒计时结束提醒与自动记账成功后的快捷撤销通知，不依赖远程广告推送。</li>
+        </ul>
+
+        <h2>五、诊断日志与数据删除</h2>
+        <p>App 内置严格限容的本地诊断日志（保存在系统 Caches 目录，排除 iCloud 备份，总上限 512 KB，7 天自动过期，且自动脱敏 API Key 与图片数据），仅在你主动点击「分享日志」时才会导出。你可以随时在 App 设置中一键清空诊断日志，或直接删除单条记录/卸载应用以移除全部本地数据（iCloud 私有数据可在系统「设置 → Apple 账户 → iCloud → 储存空间」中随时管理或彻底删除）。</p>
+
+        <h2>六、儿童隐私与政策更新</h2>
+        <p>Nornir 不针对 13 岁以下儿童定向收集个人信息（本应用不收集任何开发者侧个人数据）。如本隐私政策随功能迭代调整，我们会在本页面更新日期并清晰说明变更内容。</p>
+
+        <h2>七、联系我们</h2>
+        <p>如对本隐私政策有任何疑问或建议，请访问 <a class="doc-link" href="./support.html">技术支持页面</a> 或通过 GitHub 仓库提交反馈：<a class="doc-link" href="https://github.com/zhangshuaibao922/Nornir/issues" target="_blank" rel="noopener noreferrer">github.com/zhangshuaibao922/Nornir/issues</a>。</p>
+      </article>
+
+      <!-- ENGLISH SECTION -->
+      <article class="doc-card" id="en">
+        <h2>Privacy Policy (English)</h2>
+        <p><strong>Effective Date:</strong> December 30, 2026</p>
+
+        <h3>1. Zero-Server &amp; No Data Collection</h3>
+        <p>Nornir is designed with a local-first, zero-developer-server architecture. We do <strong>not</strong> require account registration, do not operate backend servers that collect your personal records, and do not include third-party advertising SDKs, analytics trackers, or cross-app tracking.</p>
+
+        <h3>2. Data Storage &amp; iCloud Sync</h3>
+        <ul>
+          <li><strong>On-Device &amp; Private iCloud:</strong> Your workouts, weekly plans, meals, meal photos, body metrics, and expenses are stored locally via Apple SwiftData and, when signed into iCloud, synced exclusively via your own Apple CloudKit Private Database. The developer cannot access your private iCloud data.</li>
+          <li><strong>Public Equipment Catalog:</strong> Nornir performs read-only fetches of general gym equipment names from Apple CloudKit Public Database without transmitting personal data.</li>
+          <li><strong>Credentials &amp; Widgets:</strong> Any API keys you configure are stored exclusively in the iOS Keychain (or Android Keystore). Widget state is shared only locally on your device via App Group <code>group.com.nornir.app</code>.</li>
+        </ul>
+
+        <h3>3. Optional User-Configured Services (BYOK &amp; Barcode Lookup)</h3>
+        <ul>
+          <li><strong>Bring Your Own Key (BYOK) AI:</strong> All core features work 100% offline without any API key. If you choose to configure a third-party OpenAI-compatible provider (such as OpenAI, DeepSeek, Doubao/Volcengine, or a custom endpoint), Nornir displays an explicit consent prompt naming your chosen provider before transmitting text or compressed images directly from your device to that provider.</li>
+          <li><strong>Barcode Lookup:</strong> When scanning a packaged food barcode not already saved locally, Nornir queries <code>world.openfoodfacts.org</code> using only the barcode string to retrieve nutrition facts.</li>
+        </ul>
+
+        <h3>4. System Permissions &amp; Apple Health (HealthKit)</h3>
+        <ul>
+          <li><strong>Apple Health / Health Connect:</strong> Only when explicitly enabled by you in Settings, Nornir writes dietary calories, macronutrients (protein, carbohydrates, fat), body weight, and body fat percentage to Apple Health. Health data is never used for advertising, marketing, or data brokering, and is never shared with third parties without your explicit consent. <em>Calorie and body-fat estimates are for personal fitness tracking only and do not constitute medical advice or diagnosis.</em></li>
+          <li><strong>Camera, Photos, Calendar, Microphone &amp; Speech:</strong> Requested strictly on demand for meal/body-fat photos, barcode scanning, on-device Vision OCR receipt parsing, optional workout summaries in Apple Calendar, and user-initiated voice input.</li>
+        </ul>
+
+        <h3>5. Deletion &amp; Contact</h3>
+        <p>You have complete control over your data: delete individual records in the app, clear capped local diagnostic logs (stored in Caches, max 512 KB, auto-redacted), uninstall the app to remove local data, or manage/delete private iCloud storage in iOS Settings. For privacy questions or support, please visit our <a class="doc-link" href="./support.html">Support Page</a> or open an issue at <a class="doc-link" href="https://github.com/zhangshuaibao922/Nornir/issues" target="_blank" rel="noopener noreferrer">github.com/zhangshuaibao922/Nornir/issues</a>.</p>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-left">
+        <strong>Nornir 诺伦</strong>
+        <span>· 本地优先、零服务器、隐私透明的日常记录应用。</span>
+      </div>
+      <div class="footer-links">
+        <a href="./index.html">官网首页</a>
+        <a href="./privacy.html">隐私政策</a>
+        <a href="./support.html">技术支持</a>
+        <a href="https://github.com/zhangshuaibao922/Nornir" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

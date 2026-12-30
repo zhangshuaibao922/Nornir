@@ -61,6 +61,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -86,7 +87,10 @@ import com.nornir.app.data.local.EquipmentCategoryEntity
 import com.nornir.app.data.local.GymEquipmentEntity
 import com.nornir.app.data.local.WorkoutPhase
 import com.nornir.app.data.local.WorkoutSetLogEntity
+import com.nornir.app.domain.CardioEquipmentSpec
+import com.nornir.app.domain.CardioMetricKind
 import com.nornir.app.domain.DayKeyFormatter
+import com.nornir.app.domain.WorkoutCalorieEstimator
 import com.nornir.app.domain.WorkoutFlowAdvisor
 import com.nornir.app.ui.theme.NornirCard
 import com.nornir.app.ui.theme.NornirColors
@@ -115,6 +119,14 @@ fun LogWorkoutSetSheet(
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val config by app.configStore.configFlow.collectAsState()
+    val bodyRecords by app.database.bodyMetricDao().observeAllRecords().collectAsState(initial = emptyList())
+    val effectiveBodyWeightKg = remember(bodyRecords, config.bodySex) {
+        WorkoutCalorieEstimator.effectiveBodyWeightKg(
+            latestRecordedKg = bodyRecords.firstOrNull { it.hasWeight }?.weightKg,
+            sex = config.bodySex
+        )
+    }
 
     var selectedPhase by remember { mutableStateOf(initialPhase) }
 
@@ -146,6 +158,7 @@ fun LogWorkoutSetSheet(
     var resistanceText by remember { mutableStateOf("") }
     var distanceText by remember { mutableStateOf("") }
     var caloriesText by remember { mutableStateOf("") }
+    var isCaloriesManuallyEdited by remember { mutableStateOf(false) }
     var cardioNote by remember { mutableStateOf("") }
     var showCardioOptionalMetrics by remember { mutableStateOf(false) }
 
@@ -199,11 +212,13 @@ fun LogWorkoutSetSheet(
         resistanceText = ""
         distanceText = ""
         caloriesText = ""
+        isCaloriesManuallyEdited = false
         cardioNote = ""
     }
 
     fun selectCardioMachine(eq: GymEquipmentEntity) {
         selectedCardioEquipment = eq
+        isCaloriesManuallyEdited = false
         val last = lastHistoricalSet(eq, WorkoutPhase.CARDIO)
         if (last != null) {
             val mins = if (last.durationMinutes > 0.0) last.durationMinutes else 30.0
@@ -213,13 +228,34 @@ fun LogWorkoutSetSheet(
             speedText = if (last.speedKmh > 0.0) WorkoutSetLogEntity.cleanNumber(last.speedKmh) else ""
             resistanceText = if (last.resistanceLevel > 0) last.resistanceLevel.toString() else ""
             distanceText = if (last.distanceKm > 0.0) WorkoutSetLogEntity.cleanNumber(last.distanceKm) else ""
-            caloriesText = if (last.caloriesBurned > 0.0) last.caloriesBurned.roundToInt().toString() else ""
+            val est = WorkoutCalorieEstimator.estimateCardioCalories(
+                equipmentKey = eq.remoteKey,
+                equipmentName = eq.name,
+                durationMinutes = mins,
+                bodyWeightKg = effectiveBodyWeightKg,
+                inclinePercent = last.inclinePercent,
+                speedKmh = last.speedKmh,
+                resistanceLevel = last.resistanceLevel,
+                distanceKm = last.distanceKm
+            )
+            caloriesText = when {
+                last.caloriesBurned > 0.0 -> last.caloriesBurned.roundToInt().toString()
+                est > 0.0 -> est.roundToInt().toString()
+                else -> ""
+            }
             cardioNote = ""
             showCardioOptionalMetrics = last.cardioMetricsTags.isNotEmpty()
         } else {
             cardioMinutes = 30.0
             cardioMinutesText = "30"
             clearCardioOptionals()
+            val est = WorkoutCalorieEstimator.estimateCardioCalories(
+                equipmentKey = eq.remoteKey,
+                equipmentName = eq.name,
+                durationMinutes = 30.0,
+                bodyWeightKg = effectiveBodyWeightKg
+            )
+            if (est > 0.0) caloriesText = est.roundToInt().toString()
             showCardioOptionalMetrics = false
         }
     }
@@ -790,9 +826,45 @@ fun LogWorkoutSetSheet(
                     val activeMachine = selectedCardioEquipment ?: cardioEquipments.firstOrNull()
                     val lastCardio = activeMachine?.let { lastHistoricalSet(it, WorkoutPhase.CARDIO) }
                     val todayCardio = todayLogs(WorkoutPhase.CARDIO)
-                    val isTreadmill = activeMachine?.remoteKey == "eq-treadmill"
-                    val filledOptionalCount = listOf(inclineText, speedText, resistanceText, distanceText, caloriesText)
-                        .count { it.trim().isNotEmpty() }
+                    val cardioSpec = remember(activeMachine?.remoteKey, activeMachine?.name) {
+                        CardioEquipmentSpec.resolve(activeMachine?.remoteKey ?: "", activeMachine?.name ?: "")
+                    }
+                    val estimatedCardioKcal = remember(
+                        activeMachine?.remoteKey,
+                        activeMachine?.name,
+                        cardioMinutes,
+                        inclineText,
+                        speedText,
+                        resistanceText,
+                        distanceText,
+                        effectiveBodyWeightKg
+                    ) {
+                        if (activeMachine == null) 0.0
+                        else WorkoutCalorieEstimator.estimateCardioCalories(
+                            equipmentKey = activeMachine.remoteKey,
+                            equipmentName = activeMachine.name,
+                            durationMinutes = cardioMinutes,
+                            bodyWeightKg = effectiveBodyWeightKg,
+                            inclinePercent = parsePositiveDouble(inclineText),
+                            speedKmh = parsePositiveDouble(speedText),
+                            resistanceLevel = parsePositiveInt(resistanceText),
+                            distanceKm = parsePositiveDouble(distanceText)
+                        )
+                    }
+                    LaunchedEffect(estimatedCardioKcal, isCaloriesManuallyEdited) {
+                        if (!isCaloriesManuallyEdited) {
+                            caloriesText = if (estimatedCardioKcal > 0.0) estimatedCardioKcal.roundToInt().toString() else ""
+                        }
+                    }
+                    val filledOptionalCount = cardioSpec.fields.count { field ->
+                        when (field.kind) {
+                            CardioMetricKind.INCLINE -> inclineText.isNotBlank()
+                            CardioMetricKind.SPEED -> speedText.isNotBlank()
+                            CardioMetricKind.RESISTANCE -> resistanceText.isNotBlank()
+                            CardioMetricKind.DISTANCE -> distanceText.isNotBlank()
+                            CardioMetricKind.CALORIES -> caloriesText.isNotBlank()
+                        }
+                    }
 
                     Column(
                         modifier = Modifier
@@ -839,7 +911,7 @@ fun LogWorkoutSetSheet(
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Text(
-                                                eq.name,
+                                                eq.localizedName,
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 fontWeight = FontWeight.Medium,
                                                 color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
@@ -895,7 +967,7 @@ fun LogWorkoutSetSheet(
                                 Spacer(Modifier.weight(1f))
                                 if (activeMachine != null) {
                                     Text(
-                                        activeMachine.name,
+                                        activeMachine.localizedName,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = accent
@@ -941,9 +1013,14 @@ fun LogWorkoutSetSheet(
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     Text(
-                                        "分钟",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        text = if (estimatedCardioKcal > 0.0) {
+                                            val shown = caloriesText.trim().replace(',', '.').toDoubleOrNull()?.roundToInt() ?: estimatedCardioKcal.roundToInt()
+                                            "分钟 · 预计消耗 $shown kcal"
+                                        } else {
+                                            "分钟"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = if (estimatedCardioKcal > 0.0) accent else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
 
@@ -1024,27 +1101,45 @@ fun LogWorkoutSetSheet(
                                     modifier = Modifier.padding(top = 12.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    if (isTreadmill) {
+                                    cardioSpec.fields.chunked(2).forEach { pair ->
                                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            OptionalMetricField("坡度 (%)", "如 12", inclineText, { inclineText = it }, true, Modifier.weight(1f))
-                                            OptionalMetricField("速度 (km/h)", "如 4.5", speedText, { speedText = it }, true, Modifier.weight(1f))
-                                        }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            OptionalMetricField("距离 (km)", "如 2.5", distanceText, { distanceText = it }, true, Modifier.weight(1f))
-                                            OptionalMetricField("消耗 (kcal)", "如 260", caloriesText, { caloriesText = it }, false, Modifier.weight(1f))
-                                        }
-                                    } else {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            OptionalMetricField("阻力 / 档位", "如 8", resistanceText, { resistanceText = it }, false, Modifier.weight(1f))
-                                            OptionalMetricField("消耗 (kcal)", "如 280", caloriesText, { caloriesText = it }, false, Modifier.weight(1f))
-                                        }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            OptionalMetricField("距离 (km)", "如 3.0", distanceText, { distanceText = it }, true, Modifier.weight(1f))
-                                            OptionalMetricField("速度 (km/h)", "如 6.0", speedText, { speedText = it }, true, Modifier.weight(1f))
-                                        }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            OptionalMetricField("坡度 (%)", "如 10", inclineText, { inclineText = it }, true, Modifier.weight(1f))
-                                            Spacer(Modifier.weight(1f))
+                                            pair.forEach { field ->
+                                                val fieldLabel = "${field.localizedFullLabel} (${field.unit})"
+                                                val currentVal = when (field.kind) {
+                                                    CardioMetricKind.INCLINE -> inclineText
+                                                    CardioMetricKind.SPEED -> speedText
+                                                    CardioMetricKind.RESISTANCE -> resistanceText
+                                                    CardioMetricKind.DISTANCE -> distanceText
+                                                    CardioMetricKind.CALORIES -> caloriesText
+                                                }
+                                                val hint = if (field.kind == CardioMetricKind.CALORIES && estimatedCardioKcal > 0.0) {
+                                                    "~${estimatedCardioKcal.roundToInt()}"
+                                                } else {
+                                                    field.placeholder
+                                                }
+                                                OptionalMetricField(
+                                                    label = fieldLabel,
+                                                    placeholder = hint,
+                                                    value = currentVal,
+                                                    onValueChange = { v ->
+                                                        when (field.kind) {
+                                                            CardioMetricKind.INCLINE -> inclineText = v
+                                                            CardioMetricKind.SPEED -> speedText = v
+                                                            CardioMetricKind.RESISTANCE -> resistanceText = v
+                                                            CardioMetricKind.DISTANCE -> distanceText = v
+                                                            CardioMetricKind.CALORIES -> {
+                                                                caloriesText = v
+                                                                isCaloriesManuallyEdited = v.isNotBlank()
+                                                            }
+                                                        }
+                                                    },
+                                                    decimal = field.isDecimal,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                            if (pair.size == 1) {
+                                                Spacer(Modifier.weight(1f))
+                                            }
                                         }
                                     }
 
@@ -1095,7 +1190,8 @@ fun LogWorkoutSetSheet(
                                     speedKmh = parsePositiveDouble(speedText),
                                     resistanceLevel = parsePositiveInt(resistanceText),
                                     distanceKm = parsePositiveDouble(distanceText),
-                                    caloriesBurned = parsePositiveDouble(caloriesText),
+                                    caloriesBurned = caloriesText.trim().replace(",", ".").toDoubleOrNull()?.coerceAtLeast(0.0)
+                                        ?: estimatedCardioKcal,
                                     sessionId = sessionId,
                                     sessionItemId = sessionItemId
                                 )

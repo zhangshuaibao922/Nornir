@@ -1,0 +1,7 @@
+"NSCalendarsFullAccessUsageDescription" = "Used to create a dedicated Nornir Workouts calendar and sync your training summaries to Apple Calendar.";
+"NSCameraUsageDescription" = "Used to snap meal photos for calorie estimation, estimate body fat, and scan food barcodes.";
+"NSHealthShareUsageDescription" = "Used to read and compare your daily active energy goals.";
+"NSHealthUpdateUsageDescription" = "Used to sync your meal nutrition, body weight, and body fat entries to Apple Health.";
+"NSMicrophoneUsageDescription" = "Used for voice dictation in the AI Assistant to quickly log workouts, meals, weight, and expenses.";
+"NSPhotoLibraryUsageDescription" = "Used to pick meal photos, nutrition labels, or payment screenshots from your library.";
+"NSSpeechRecognitionUsageDescription" = "Used to transcribe your speech into text in the AI Assistant for hands-free logging.";

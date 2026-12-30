@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftData
 import SwiftUI
 import UIKit
@@ -57,6 +58,9 @@ struct MealDetailSheet: View {
     @State private var isReanalyzing: Bool = false
     @State private var reanalyzeError: String? = nil
     @State private var showManualNutritionEditor: Bool = false
+    @State private var showLabelCalibrationCamera: Bool = false
+    @State private var showLabelCalibrationPicker: Bool = false
+    @State private var selectedLabelPhotoItem: PhotosPickerItem? = nil
     @State private var hapticCount: Int = 0
 
     private let multipliers: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5]
@@ -215,6 +219,23 @@ struct MealDetailSheet: View {
                                 }
                             }
 
+                            if !meal.confidenceNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                HStack(alignment: .top, spacing: 6) {
+                                    Image(systemName: "info.circle")
+                                        .font(.caption)
+                                        .foregroundStyle(NornirTheme.mealsAccent)
+                                        .padding(.top, 1)
+                                    Text("估算依据：\(meal.confidenceNote)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+
                             if !meal.aiSummary.isEmpty {
                                 Text(meal.aiSummary)
                                     .font(.footnote)
@@ -285,30 +306,61 @@ struct MealDetailSheet: View {
                         }
                     }
 
-                    // Re-estimate with user correction hint
-                    if meal.photoData != nil {
+                    // Re-estimate with user correction hint or back-of-pack nutrition label calibration
+                    if meal.photoData != nil || AIConfigStore.shared.snapshot.isConfigured {
                         NornirCard {
                             VStack(alignment: .leading, spacing: 10) {
-                                Text("觉得估得不准？补充一句让 AI 重算")
+                                Text("觉得估得不准？精准校准热量")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.secondary)
 
-                                HStack(spacing: 8) {
-                                    TextField("如：米饭只吃了一半，鸡腿去皮了", text: $extraHint)
-                                        .textFieldStyle(.roundedBorder)
+                                if meal.photoData != nil {
+                                    HStack(spacing: 8) {
+                                        TextField("补充克重/吃法，如：单个只有60g / 吃了半份", text: $extraHint)
+                                            .textFieldStyle(.roundedBorder)
 
-                                    Button {
-                                        Task { await reanalyzeWithHint() }
-                                    } label: {
-                                        if isReanalyzing {
-                                            ProgressView()
-                                        } else {
-                                            Text("重算")
+                                        Button {
+                                            Task { await reanalyzeWithHint() }
+                                        } label: {
+                                            if isReanalyzing {
+                                                ProgressView()
+                                            } else {
+                                                Text("重算")
+                                            }
                                         }
+                                        .buttonStyle(.glassProminent)
+                                        .tint(NornirTheme.mealsAccent)
+                                        .disabled(isReanalyzing)
                                     }
-                                    .buttonStyle(.glassProminent)
-                                    .tint(NornirTheme.mealsAccent)
-                                    .disabled(isReanalyzing)
+                                }
+
+                                if AIConfigStore.shared.snapshot.isConfigured {
+                                    HStack(spacing: 8) {
+                                        Button {
+                                            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                                                showLabelCalibrationCamera = true
+                                            } else {
+                                                showLabelCalibrationPicker = true
+                                            }
+                                        } label: {
+                                            Label("拍包装营养表校准", systemImage: "doc.text.viewfinder")
+                                                .font(.caption.weight(.semibold))
+                                                .frame(maxWidth: .infinity)
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .tint(NornirTheme.mealsAccent)
+                                        .disabled(isReanalyzing)
+
+                                        Button {
+                                            showLabelCalibrationPicker = true
+                                        } label: {
+                                            Label("相册营养表", systemImage: "photo")
+                                                .font(.caption.weight(.medium))
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .tint(.secondary)
+                                        .disabled(isReanalyzing)
+                                    }
                                 }
 
                                 if let reanalyzeError {
@@ -369,6 +421,26 @@ struct MealDetailSheet: View {
                 }
             }
             .sensoryFeedback(.impact(flexibility: .soft), trigger: hapticCount)
+            .onDisappear {
+                try? modelContext.save()
+            }
+            .fullScreenCover(isPresented: $showLabelCalibrationCamera) {
+                CameraCaptureSheet { img in
+                    Task { await calibrateWithNutritionLabel(img) }
+                }
+                .ignoresSafeArea()
+            }
+            .photosPicker(isPresented: $showLabelCalibrationPicker, selection: $selectedLabelPhotoItem, matching: .images)
+            .onChange(of: selectedLabelPhotoItem) { _, newItem in
+                guard let newItem else { return }
+                Task {
+                    if let data = try? await newItem.loadTransferable(type: Data.self),
+                       let img = UIImage(data: data) {
+                        await calibrateWithNutritionLabel(img)
+                    }
+                    selectedLabelPhotoItem = nil
+                }
+            }
         }
     }
 
@@ -428,6 +500,47 @@ struct MealDetailSheet: View {
             meal.status = .completed
             try? modelContext.save()
             extraHint = ""
+            hapticCount += 1
+        } catch {
+            reanalyzeError = error.localizedDescription
+        }
+    }
+
+    private func calibrateWithNutritionLabel(_ image: UIImage) async {
+        let snapshot = AIConfigStore.shared.snapshot
+        guard snapshot.isConfigured else {
+            reanalyzeError = AIVisionError.missingConfiguration.localizedDescription
+            return
+        }
+        guard let uploadData = AIVisionService.compressPhotoForVision(image) ?? AIVisionService.compressPhoto(image) else {
+            reanalyzeError = "图片处理失败，请重试。"
+            return
+        }
+        isReanalyzing = true
+        reanalyzeError = nil
+        defer { isReanalyzing = false }
+
+        do {
+            let ocrText = await AIVisionService.extractMealOCRText(from: image)
+            let result = try await AIVisionService.analyzeNutritionLabelPhoto(
+                imageData: uploadData,
+                barcode: meal.barcode,
+                ocrText: ocrText,
+                config: snapshot
+            )
+            if meal.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || meal.title.contains("失败") {
+                meal.title = result.title
+            }
+            meal.items = result.items
+            meal.baseCalories = result.totalCalories
+            meal.baseProtein = result.totalProtein
+            meal.baseCarbs = result.totalCarbs
+            meal.baseFat = result.totalFat
+            meal.portionMultiplier = 1.0
+            meal.aiSummary = result.summary
+            meal.confidenceNote = result.confidenceNote.isEmpty ? "已按包装营养成分表校准" : result.confidenceNote
+            meal.status = .completed
+            try? modelContext.save()
             hapticCount += 1
         } catch {
             reanalyzeError = error.localizedDescription
@@ -799,7 +912,7 @@ struct ManualMealSheet: View {
     }
 
     private func runLabelPhotoAnalysis(_ image: UIImage) async {
-        guard let compressed = AIVisionService.compressPhoto(image) else {
+        guard let compressed = AIVisionService.compressPhotoForVision(image) ?? AIVisionService.compressPhoto(image) else {
             labelError = "图片压缩失败，请重新拍摄。"
             return
         }
@@ -808,9 +921,11 @@ struct ManualMealSheet: View {
         defer { isAnalyzingLabel = false }
 
         do {
+            let ocrText = await AIVisionService.extractMealOCRText(from: image)
             let result = try await AIVisionService.analyzeNutritionLabelPhoto(
                 imageData: compressed,
                 barcode: barcode,
+                ocrText: ocrText,
                 config: config.snapshot
             )
             if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || title.hasPrefix("包装食品 (") {

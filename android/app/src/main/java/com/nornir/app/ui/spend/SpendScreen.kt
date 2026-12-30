@@ -94,8 +94,13 @@ import com.nornir.app.NornirApplication
 import com.nornir.app.data.local.AIConsentPurpose
 import com.nornir.app.data.local.ExpenseCategory
 import com.nornir.app.data.local.ExpenseRecordEntity
+import com.nornir.app.domain.AIVisionClient
 import com.nornir.app.domain.DayKeyFormatter
 import com.nornir.app.domain.ExpenseParser
+import com.nornir.app.domain.L10n
+import com.nornir.app.domain.LocalAppCurrencySymbol
+import com.nornir.app.domain.tr
+import com.nornir.app.domain.trPick
 import com.nornir.app.system.LocalOcrService
 import com.nornir.app.system.PaymentNotificationListener
 import com.nornir.app.ui.theme.NornirCard
@@ -163,35 +168,55 @@ fun SpendScreen(
     var showAutomationGuide by remember { mutableStateOf(false) }
     var editingExpenseId by remember { mutableStateOf<String?>(null) }
     var statusBanner by remember { mutableStateOf<SpendStatusBannerData?>(null) }
+    var pendingScreenshotUriForConsent by remember { mutableStateOf<Uri?>(null) }
 
     val listenerActive = remember(config.autoNotificationBookkeeping) {
         config.autoNotificationBookkeeping && PaymentNotificationListener.isNotificationAccessEnabled(context)
     }
 
-    fun parseScreenshotUri(uri: Uri) {
+    fun executeScreenshotParse(uri: Uri, allowAI: Boolean) {
         scope.launch {
-            statusBanner = SpendStatusBannerData(SpendStatusTone.LOADING, "正在本地离线 OCR 识别支付截图…")
+            val useAI = allowAI && config.aiSnapshot.isConfigured
+            statusBanner = SpendStatusBannerData(
+                SpendStatusTone.LOADING,
+                if (useAI) "正在使用 OCR + AI 精准识别支付截图…" else "正在本地离线 OCR 识别支付截图…"
+            )
             val text = runCatching { LocalOcrService.recognizeText(context, uri) }.getOrDefault("")
-            val parsed = if (text.isNotBlank()) {
-                ExpenseParser.parseIntelligently(
-                    rawText = text,
-                    hintSource = null,
-                    aiConfig = config.aiSnapshot,
-                    allowRemoteAIFallback = config.hasAcceptedConsent(AIConsentPurpose.EXPENSE_TEXT)
-                )
+            val imageBytes = if (useAI) {
+                runCatching { AIVisionClient.compressPhotoFromUri(context, uri, maxDimension = 1280, quality = 78) }.getOrNull()
             } else null
+            val parsed = ExpenseParser.parsePaymentScreenshot(
+                imageBytes = imageBytes,
+                ocrText = text,
+                aiConfig = config.aiSnapshot,
+                allowRemoteAI = useAI
+            )
             if (parsed == null) {
                 statusBanner = SpendStatusBannerData(SpendStatusTone.ERROR, "未在图片中识别到有效金额，请换一张完整支付截图。")
                 return@launch
             }
             val outcome = ExpenseParser.saveParsedExpense(parsed, app.database.expenseDao())
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            val sign = if (outcome.record.isIncome) "+" else "-"
             statusBanner = if (outcome.isDuplicate) {
                 SpendStatusBannerData(SpendStatusTone.WARNING, "检测到 5 分钟内重复交易，已跳过：${outcome.record.merchant}")
             } else {
-                SpendStatusBannerData(SpendStatusTone.SUCCESS, "截屏识别成功：${outcome.record.merchant} ¥${formatMoney(outcome.record.amount)}（${outcome.record.category.title}）")
+                SpendStatusBannerData(
+                    SpendStatusTone.SUCCESS,
+                    "截屏识别成功：${outcome.record.merchant} ${sign}¥${formatMoney(outcome.record.amount)}（${outcome.record.category.title}）"
+                )
             }
         }
+    }
+
+    fun parseScreenshotUri(uri: Uri) {
+        val alreadyConsented = config.hasAcceptedConsent(AIConsentPurpose.EXPENSE_TEXT) ||
+            config.hasAcceptedConsent(AIConsentPurpose.MEAL_PHOTO)
+        if (config.aiSnapshot.isConfigured && !alreadyConsented) {
+            pendingScreenshotUriForConsent = uri
+            return
+        }
+        executeScreenshotParse(uri, allowAI = alreadyConsented)
     }
 
     val screenshotPickerLauncher = rememberLauncherForActivityResult(
@@ -300,13 +325,13 @@ fun SpendScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             CenterAlignedTopAppBar(
-                title = { Text("账单", fontWeight = FontWeight.Bold) },
+                title = { Text(tr("账单"), fontWeight = FontWeight.Bold) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 navigationIcon = {
                     Box(modifier = Modifier.padding(start = 12.dp)) {
                         NornirTopBarCircleButton(
                             icon = Icons.Rounded.CalendarMonth,
-                            contentDescription = "切换月份",
+                            contentDescription = tr("切换月份"),
                             onClick = { showMonthPicker = true }
                         )
                     }
@@ -319,12 +344,12 @@ fun SpendScreen(
                     ) {
                         NornirTopBarCircleButton(
                             icon = Icons.Rounded.AutoAwesome,
-                            contentDescription = "打开 AI 助手",
+                            contentDescription = tr("打开 AI 助手"),
                             onClick = onOpenAssistant
                         )
                         NornirTopBarCircleButton(
                             icon = Icons.Rounded.Settings,
-                            contentDescription = "设置",
+                            contentDescription = tr("设置"),
                             onClick = onOpenSettings
                         )
                     }
@@ -430,7 +455,7 @@ fun SpendScreen(
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text("自动记账", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                 Text(
-                                    if (listenerActive) "监听中" else "支付通知配置",
+                                    if (listenerActive) "短信监听中" else "银行短信配置",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (listenerActive) NornirColors.TrainAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1
@@ -648,6 +673,29 @@ fun SpendScreen(
             onDismiss = { editingExpenseId = null }
         )
     }
+
+    pendingScreenshotUriForConsent?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingScreenshotUriForConsent = null },
+            title = { Text("允许使用 ${config.provider.title} 精准识别支付截图？") },
+            text = {
+                Text("开启后，微信/支付宝支付截图将直接发送至你配置的第三方 AI（${config.provider.title} · ${config.aiSnapshot.displayHost}）结合本地 OCR 精准识别商户与支出/退款方向；你也可以选择仅使用离线 OCR。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingScreenshotUriForConsent = null
+                    scope.launch { app.configStore.setConsent(AIConsentPurpose.EXPENSE_TEXT, true) }
+                    executeScreenshotParse(uri, allowAI = true)
+                }) { Text("允许 AI 识别") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingScreenshotUriForConsent = null
+                    executeScreenshotParse(uri, allowAI = false)
+                }) { Text("仅离线 OCR") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -685,13 +733,14 @@ private fun MonthFinanceDashboardCard(
         isAheadOfPace -> NornirColors.Amber
         else -> NornirColors.SpendAccent
     }
+    val sym = LocalAppCurrencySymbol.current
     val intFmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
 
     val dailyAvgText = if (isFutureMonth) {
         "—"
     } else {
         val elapsed = if (isCurrentMonth) todayDayOfMonth else daysInMonth
-        "¥${intFmt.format((totalSpent / max(1, elapsed)).roundToInt())}"
+        "$sym${intFmt.format((totalSpent / max(1, elapsed)).roundToInt())}"
     }
     val remainingDaysInclToday = max(1, daysInMonth - todayDayOfMonth + 1)
     val dailySafeToSpend = max(0.0, remaining) / remainingDaysInclToday.toDouble()
@@ -700,7 +749,7 @@ private fun MonthFinanceDashboardCard(
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { onShiftMonth(-1) }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "上个月", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Rounded.ChevronLeft, contentDescription = tr("上个月"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Text(
                     DayKeyFormatter.monthTitle(displayedMonth),
@@ -708,7 +757,7 @@ private fun MonthFinanceDashboardCard(
                     fontWeight = FontWeight.SemiBold
                 )
                 IconButton(onClick = { onShiftMonth(1) }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = "下个月", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = tr("下个月"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.weight(1f))
                 Row(
@@ -719,13 +768,18 @@ private fun MonthFinanceDashboardCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        if (isPastMonth) "参考预算 ¥${intFmt.format(budget.toInt())}" else "预算 ¥${intFmt.format(budget.toInt())}",
+                        trPick(
+                            zhHans = "预算 $sym${intFmt.format(budget.toInt())}",
+                            zhHant = "預算 $sym${intFmt.format(budget.toInt())}",
+                            en = "Budget $sym${intFmt.format(budget.toInt())}",
+                            ja = "予算 $sym${intFmt.format(budget.toInt())}"
+                        ),
                         style = MaterialTheme.typography.labelMedium.tabular(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Icon(
                         Icons.Rounded.ChevronRight,
-                        contentDescription = "设置月预算",
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                         modifier = Modifier.size(14.dp)
                     )
@@ -734,13 +788,18 @@ private fun MonthFinanceDashboardCard(
 
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    if (isCurrentMonth) "本月支出" else "${displayedMonth.monthValue}月支出",
+                    if (isCurrentMonth) tr("本月支出") else trPick(
+                        zhHans = "${displayedMonth.monthValue}月支出",
+                        zhHant = "${displayedMonth.monthValue}月支出",
+                        en = "Spent",
+                        ja = "${displayedMonth.monthValue}月の支出"
+                    ),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
-                        "¥",
+                        sym,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -761,22 +820,22 @@ private fun MonthFinanceDashboardCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 SpendKpiColumn(
-                    label = if (isOverBudget) "已超支" else "剩余预算",
-                    value = "¥${intFmt.format(abs(remaining).roundToInt())}",
+                    label = if (isOverBudget) trPick("已超支", "已超支", "Over", "超過") else tr("剩余预算"),
+                    value = "$sym${intFmt.format(abs(remaining).roundToInt())}",
                     color = if (isOverBudget) NornirColors.Coral else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
                 Box(Modifier.padding(horizontal = 8.dp).width(1.dp).height(26.dp).background(MaterialTheme.colorScheme.outlineVariant))
                 SpendKpiColumn(
-                    label = "日均支出",
+                    label = tr("日均支出"),
                     value = dailyAvgText,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
                 Box(Modifier.padding(horizontal = 8.dp).width(1.dp).height(26.dp).background(MaterialTheme.colorScheme.outlineVariant))
                 SpendKpiColumn(
-                    label = if (isCurrentMonth) "本月收入" else "当月收入",
-                    value = "¥${intFmt.format(totalIncome.roundToInt())}",
+                    label = tr("本月收入"),
+                    value = "$sym${intFmt.format(totalIncome.roundToInt())}",
                     color = if (totalIncome > 0.0) NornirColors.TrainAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
                 )
@@ -822,7 +881,8 @@ private fun MonthFinanceDashboardCard(
                 Row(modifier = Modifier.fillMaxWidth()) {
                     val pctText = String.format(Locale.US, "%.1f%%", usedRatio * 100.0)
                     Text(
-                        if (isOverBudget) "已超预算（$pctText）" else "预算已用 $pctText",
+                        if (isOverBudget) trPick("已超预算（$pctText）", "已超預算（$pctText）", "Over ($pctText)", "超過 ($pctText)")
+                        else trPick("预算已用 $pctText", "預算已用 $pctText", "Used $pctText", "使用率 $pctText"),
                         style = MaterialTheme.typography.labelSmall.tabular(),
                         color = when {
                             isOverBudget -> NornirColors.Coral
@@ -834,9 +894,19 @@ private fun MonthFinanceDashboardCard(
                     if (isCurrentMonth) {
                         Text(
                             if (totalSpent > 0.0 && remaining > 0.0) {
-                                "剩余每天可用 ¥${intFmt.format(dailySafeToSpend.roundToInt())}"
+                                trPick(
+                                    "剩余每天可用 $sym${intFmt.format(dailySafeToSpend.roundToInt())}",
+                                    "剩餘每天可用 $sym${intFmt.format(dailySafeToSpend.roundToInt())}",
+                                    "$sym${intFmt.format(dailySafeToSpend.roundToInt())}/day left",
+                                    "残り1日 $sym${intFmt.format(dailySafeToSpend.roundToInt())}"
+                                )
                             } else {
-                                "本月已过 ${String.format(Locale.US, "%.0f%%", timePaceRatio * 100.0)}"
+                                trPick(
+                                    "本月已过 ${String.format(Locale.US, "%.0f%%", timePaceRatio * 100.0)}",
+                                    "本月已過 ${String.format(Locale.US, "%.0f%%", timePaceRatio * 100.0)}",
+                                    "${String.format(Locale.US, "%.0f%%", timePaceRatio * 100.0)} of month",
+                                    "今月 ${String.format(Locale.US, "%.0f%%", timePaceRatio * 100.0)} 経過"
+                                )
                             },
                             style = MaterialTheme.typography.labelSmall.tabular(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant

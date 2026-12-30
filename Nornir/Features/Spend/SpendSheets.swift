@@ -101,7 +101,7 @@ private enum AutoBookkeepingScheme: String, CaseIterable, Identifiable {
         switch self {
         case .backTap: return "敲背截屏"
         case .applePay: return "Apple Pay"
-        case .bankSMS: return "扣款短信"
+        case .bankSMS: return "银行短信"
         }
     }
 
@@ -109,7 +109,7 @@ private enum AutoBookkeepingScheme: String, CaseIterable, Identifiable {
         switch self {
         case .backTap: return "微信 / 支付宝：敲背 2 下 1 秒入账"
         case .applePay: return "Apple Pay：刷卡 100% 零操作自动记"
-        case .bankSMS: return "银行短信：收到扣款自动记账"
+        case .bankSMS: return "银行短信：精准区分扣款与加款"
         }
     }
 
@@ -117,7 +117,7 @@ private enum AutoBookkeepingScheme: String, CaseIterable, Identifiable {
         switch self {
         case .backTap: return "支持一键导入已签名快捷指令 · 导入后仅需绑定「轻点背面两下」"
         case .applePay: return "约 30 秒 · iOS 自动化触发器需在「快捷指令 → 自动化」内勾选卡片"
-        case .bankSMS: return "支持一键导入短信解析指令 · 仅记扣款，自动过滤余额/收入/退款/验证码"
+        case .bankSMS: return "严格校验银行身份与卡号，精准区分扣款(-)与加款/退款(+)，过滤验证码、还款与营销短信"
         }
     }
 
@@ -755,17 +755,18 @@ struct AutomationGuideSheet: View {
                     Task {
                         let isBank = ExpenseParserService.detectSource(in: sampleText) == .bankSMS
                         let parsed: ParsedExpense? = isBank
-                            ? await ExpenseParserService.parseBankDebitSMS(sampleText)
+                            ? ExpenseParserService.parseBankTransactionSMS(sampleText)
                             : await ExpenseParserService.parseIntelligently(rawText: sampleText)
 
                         if let parsed {
                             let (record, _) = ExpenseParserService.saveParsedExpense(parsed, in: modelContext, skipDuplicateCheck: true)
+                            let sign = record.isIncome ? "+" : "-"
                             testSucceeded = true
-                            testFeedback = "已成功入账：\(record.merchant) ¥\(String(format: "%.2f", record.amount)) · \(record.category.title)"
+                            testFeedback = "已成功入账：\(record.merchant) \(sign)¥\(String(format: "%.2f", record.amount)) · \(record.category.title)"
                             hapticSuccessTick += 1
                         } else if isBank {
                             testSucceeded = true
-                            testFeedback = "检测到入账、余额增加、退款或非扣款短信，已按规则静默忽略。"
+                            testFeedback = "检测到非动账短信（如验证码、还款提醒、账单通知、提额或广告），已严格过滤忽略。"
                         } else {
                             testSucceeded = false
                             testFeedback = "未识别出金额，请换一段包含数字金额的文本试试。"
@@ -789,15 +790,19 @@ struct AutomationGuideSheet: View {
 
     private func testScreenshotOCR(_ data: Data) async {
         let ocr = (try? await ExpenseParserService.recognizeText(from: data)) ?? ""
-        guard !ocr.isEmpty,
-              let parsed = await ExpenseParserService.parseIntelligently(rawText: ocr, allowRemoteAIFallback: true) else {
+        guard let parsed = await ExpenseParserService.parsePaymentScreenshot(
+            imageData: data,
+            ocrText: ocr,
+            allowRemoteAI: true
+        ) else {
             testSucceeded = false
             testFeedback = "未在该截屏中识别到清晰金额，请换一张完整的支付成功页截图。"
             return
         }
         let (record, _) = ExpenseParserService.saveParsedExpense(parsed, in: modelContext, skipDuplicateCheck: true)
+        let sign = record.isIncome ? "+" : "-"
         testSucceeded = true
-        testFeedback = "截屏识别成功并已入账：\(record.merchant) ¥\(String(format: "%.2f", record.amount)) · \(record.category.title)"
+        testFeedback = "截屏识别成功并已入账：\(record.merchant) \(sign)¥\(String(format: "%.2f", record.amount)) · \(record.category.title)"
         hapticSuccessTick += 1
     }
 
@@ -958,6 +963,22 @@ struct EditExpenseSheet: View {
         NavigationStack {
             Form {
                 Section("交易信息") {
+                    Picker("类型", selection: $expense.isIncome) {
+                        Text("支出").tag(false)
+                        Text("收入").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: expense.isIncome) { _, newIsIncome in
+                        if newIsIncome {
+                            expense.category = .income
+                        } else if expense.category == .income {
+                            expense.category = ExpenseParserService.inferCategory(
+                                merchant: expense.merchant,
+                                fullText: expense.note
+                            )
+                        }
+                    }
+
                     HStack {
                         Text("金额 (¥)")
                         Spacer()

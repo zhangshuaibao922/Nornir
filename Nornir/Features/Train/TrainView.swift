@@ -6,6 +6,7 @@ private enum TrainSubTab: String, CaseIterable, Identifiable {
     case body = "身体"
 
     var id: String { rawValue }
+    var localizedTitle: String { L10n.t(rawValue) }
 }
 
 private struct TaskBuilderRequest: Identifiable {
@@ -49,6 +50,7 @@ struct TrainView: View {
     @Query(sort: \WorkoutTemplate.sortOrder) private var templates: [WorkoutTemplate]
     @Query(sort: \WorkoutSession.updatedAt, order: .reverse) private var allSessions: [WorkoutSession]
     @Query private var weeklyPlanEntries: [WeeklyPlanEntry]
+    @Query(sort: \BodyMetricRecord.recordedAt, order: .reverse) private var bodyRecords: [BodyMetricRecord]
 
     @Binding var selectedDate: Date
     var resumeActiveWorkoutTick: Int = 0
@@ -75,6 +77,11 @@ struct TrainView: View {
     @State private var showDeletePlannedConfirm = false
     @State private var showDeleteLegacyConfirm = false
     @State private var calendarSyncAlertMessage: String? = nil
+
+    // Independent per-session expand/collapse state for exercise lists
+    @State private var expandedSessionIDs: Set<UUID> = []
+    @State private var isVirtualPlanExpanded: Bool = false
+    @State private var isLegacyCardExpanded: Bool = false
 
     // Body subtab modal bindings
     @State private var showLogWeightSheet: Bool = false
@@ -124,16 +131,24 @@ struct TrainView: View {
             .sorted { ($0.startedAt ?? $0.updatedAt) < ($1.startedAt ?? $1.updatedAt) }
     }
 
-    private var selectedDayInProgressSession: WorkoutSession? {
-        selectedDaySessions.first { $0.status == .inProgress }
+    private var selectedDayInProgressSessions: [WorkoutSession] {
+        selectedDaySessions.filter { $0.status == .inProgress }
+    }
+
+    private var selectedDayPlannedSessions: [WorkoutSession] {
+        selectedDaySessions
+            .filter { $0.status == .planned }
+            .sorted { $0.updatedAt < $1.updatedAt }
     }
 
     private var selectedDayCompletedSessions: [WorkoutSession] {
-        selectedDaySessions.filter { $0.status == .completed }
+        selectedDaySessions
+            .filter { $0.status == .completed }
+            .sorted { ($0.startedAt ?? $0.updatedAt) < ($1.startedAt ?? $1.updatedAt) }
     }
 
     private var selectedDayPlannedSession: WorkoutSession? {
-        selectedDaySessions.first { $0.status == .planned }
+        selectedDayPlannedSessions.first
     }
 
     private var selectedDayLogs: [WorkoutSetLog] {
@@ -150,16 +165,25 @@ struct TrainView: View {
         WorkoutPlanResolver.resolveWeeklyEntry(for: selectedDate, entries: weeklyPlanEntries)
     }
 
-    private var selectedDayState: TrainingDayState {
-        if selectedDayInProgressSession != nil { return .inProgress }
-        if !selectedDayCompletedSessions.isEmpty { return .completed }
-        if !selectedDayLegacyLogs.isEmpty { return .legacyRecorded }
-        if selectedDayPlannedSession != nil { return .planned }
-        if let plan = resolvedPlanForSelectedDate {
-            if plan.isRestDay { return .rest }
-            if !plan.title.isEmpty || plan.templateKey != nil { return .planned }
-        }
-        return .unplanned
+    /// Total independent workout cards to render for the selected day.
+    private var selectedDayCardCount: Int {
+        selectedDayInProgressSessions.count
+            + selectedDayPlannedSessions.count
+            + selectedDayCompletedSessions.count
+            + (selectedDayLegacyLogs.isEmpty ? 0 : 1)
+    }
+
+    private var isMultiSessionDay: Bool {
+        selectedDayCardCount >= 2
+    }
+
+    private var hasGlobalActiveWorkout: Bool {
+        activeInProgressSession != nil
+    }
+
+    private var dayLayoutSignature: String {
+        let ids = selectedDaySessions.map { "\($0.id.uuidString)-\($0.statusRaw)" }.joined(separator: ",")
+        return "\(selectedDayKey)|\(ids)|legacy:\(selectedDayLegacyLogs.count)|plan:\(resolvedPlanForSelectedDate?.id.uuidString ?? "none")"
     }
 
     private var calendarWeekLoads: [MuscleRegionLoad] {
@@ -247,7 +271,7 @@ struct TrainView: View {
                 ToolbarItem(placement: .principal) {
                     Picker("模式", selection: $activeSubTab) {
                         ForEach(TrainSubTab.allCases) { tab in
-                            Text(tab.rawValue).tag(tab)
+                            Text(tab.localizedTitle).tag(tab)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -367,7 +391,13 @@ struct TrainView: View {
             } message: {
                 if let target = sessionPendingDelete {
                     let count = allLogs.filter { $0.sessionId == target.id }.count
-                    Text("将删除「\(target.title.isEmpty ? "训练记录" : target.title)」及关联的 \(count) 条训练记录，并自动重新计算个人纪录与同步日历。")
+                    let titleLabel = target.title.isEmpty ? "训练记录" : target.title
+                    let slotPrefix = sessionTimestampHeader(target).map { "\($0) · " } ?? ""
+                    if target.status == .planned {
+                        Text("将删除计划场次「\(titleLabel)」，不影响当天其他训练或训练模板。")
+                    } else {
+                        Text("将删除「\(slotPrefix)\(titleLabel)」及关联的 \(count) 条训练记录，并自动重新计算个人纪录与同步日历。")
+                    }
                 }
             }
             .confirmationDialog(
@@ -502,16 +532,21 @@ struct TrainView: View {
         let daySessions = allSessions.filter { $0.dayKey == dk }
         let isInProgress = daySessions.contains { $0.status == .inProgress }
         let isCompleted = daySessions.contains { $0.status == .completed }
-        let hasLegacy = !isCompleted && legacyRecordedDayKeys.contains(dk)
-        let plannedSession = daySessions.first { $0.status == .planned }
+        let plannedSessions = daySessions.filter { $0.status == .planned }
+        let hasLegacy = legacyRecordedDayKeys.contains(dk)
         let weeklyPlan = WorkoutPlanResolver.resolveWeeklyEntry(for: date, entries: weeklyPlanEntries)
+        let formalCount = daySessions.count
+        let totalTrackCount = formalCount + (hasLegacy && !isCompleted ? 1 : 0)
 
         let badgeText: String = {
+            if formalCount >= 2 {
+                return "\(formalCount) 场"
+            }
             if let active = daySessions.first(where: { $0.status == .inProgress || $0.status == .completed }) {
                 return WorkoutPlanResolver.shortBadge(title: active.title, templateKey: active.templateKey, isRestDay: false)
             }
             if hasLegacy { return "自由练" }
-            if let plannedSession {
+            if let plannedSession = plannedSessions.first {
                 return WorkoutPlanResolver.shortBadge(title: plannedSession.title, templateKey: plannedSession.templateKey, isRestDay: false)
             }
             if let weeklyPlan {
@@ -520,7 +555,10 @@ struct TrainView: View {
             return "—"
         }()
 
-        let hasPlannedWorkout = plannedSession != nil || (weeklyPlan != nil && weeklyPlan?.isRestDay == false)
+        // Priority: inProgress -> remaining planned -> completed/legacy
+        let hasRemainingPlanned = !plannedSessions.isEmpty
+            || (daySessions.isEmpty && !hasLegacy && weeklyPlan != nil && weeklyPlan?.isRestDay == false && (!(weeklyPlan?.title.isEmpty ?? true) || weeklyPlan?.templateKey != nil))
+        let _ = totalTrackCount
 
         return Button {
             withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
@@ -558,7 +596,7 @@ struct TrainView: View {
                     dayStatusIndicator(
                         isInProgress: isInProgress,
                         isCompleted: isCompleted || hasLegacy,
-                        hasPlannedWorkout: hasPlannedWorkout,
+                        hasPlannedWorkout: hasRemainingPlanned,
                         isPast: isPast
                     )
                     .frame(height: 12)
@@ -578,11 +616,8 @@ struct TrainView: View {
         hasPlannedWorkout: Bool,
         isPast: Bool
     ) -> some View {
-        if isCompleted {
-            Image(systemName: "checkmark")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(NornirTheme.trainAccent)
-        } else if isInProgress {
+        // Priority: inProgress -> remaining planned -> all completed
+        if isInProgress {
             Image(systemName: "circle.dashed")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(NornirTheme.trainAccent)
@@ -594,38 +629,190 @@ struct TrainView: View {
             Circle()
                 .fill(NornirTheme.trainAccent.opacity(0.75))
                 .frame(width: 5, height: 5)
+        } else if isCompleted {
+            Image(systemName: "checkmark")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(NornirTheme.trainAccent)
         } else {
             Color.clear
         }
     }
 
-    // MARK: - Section 2: Unified Apple NornirCard for All 6 Workout Lifecycle States
+    // MARK: - Section 2: Composable Day Workout Area ("One Summary per Day, One Card per Session")
 
     @ViewBuilder
     private var todayWorkoutTaskCard: some View {
-        Group {
-            switch selectedDayState {
-            case .inProgress:
-                if let active = selectedDayInProgressSession {
-                    inProgressCard(active)
+        VStack(alignment: .leading, spacing: NornirTheme.spacingSM) {
+            if selectedDayCardCount == 0 {
+                if let weekly = resolvedPlanForSelectedDate {
+                    if weekly.isRestDay {
+                        restDayCard
+                    } else if !weekly.title.isEmpty || weekly.templateKey != nil {
+                        virtualWeeklyPlannedCard(weekly)
+                    } else {
+                        unplannedCard
+                    }
+                } else {
+                    unplannedCard
                 }
-            case .completed:
-                completedCard(sessions: selectedDayCompletedSessions)
-            case .legacyRecorded:
-                legacyRecordedCard(logs: selectedDayLegacyLogs)
-            case .planned:
-                plannedCard
-            case .rest:
-                restDayCard
-            case .unplanned:
-                unplannedCard
+            } else {
+                if isMultiSessionDay {
+                    multiSessionDailySummaryHeader
+                }
+
+                VStack(spacing: 12) {
+                    // 1. In-progress sessions always pinned at top
+                    ForEach(selectedDayInProgressSessions) { active in
+                        inProgressCard(active, isMultiSession: isMultiSessionDay)
+                    }
+
+                    // 2. Planned sessions next (above completed receipts so the upcoming session is easy to reach)
+                    ForEach(Array(selectedDayPlannedSessions.enumerated()), id: \.element.id) { idx, planned in
+                        plannedSessionCard(
+                            planned,
+                            isMultiSession: isMultiSessionDay,
+                            isPrimaryAction: selectedDayInProgressSessions.isEmpty && idx == 0
+                        )
+                    }
+
+                    // 3. Completed sessions in chronological order, each in its own clean NornirCard
+                    ForEach(selectedDayCompletedSessions) { completed in
+                        completedSessionCard(completed, isMultiSession: isMultiSessionDay)
+                    }
+
+                    // 4. Legacy pre-session free logs (if any) kept cleanly separate at the bottom
+                    if !selectedDayLegacyLogs.isEmpty {
+                        legacyRecordedCard(logs: selectedDayLegacyLogs, isMultiSession: isMultiSessionDay)
+                    }
+                }
             }
         }
-        .animation(NornirMotion.standard(reduceMotion: reduceMotion), value: selectedDayState)
+        .animation(NornirMotion.standard(reduceMotion: reduceMotion), value: dayLayoutSignature)
+    }
+
+    // Lightweight daily aggregate header sitting directly on systemGroupedBackground (ONLY when 2+ cards exist)
+    private var multiSessionDailySummaryHeader: some View {
+        let isToday = calendar.isDateInToday(selectedDate)
+        let formalCount = selectedDayInProgressSessions.count
+            + selectedDayPlannedSessions.count
+            + selectedDayCompletedSessions.count
+        let hasLegacy = !selectedDayLegacyLogs.isEmpty
+
+        let titleText: String = {
+            let prefix = isToday ? "今日训练" : "\(DayKeyFormatter.monthDayLabel(for: selectedDate))训练"
+            if formalCount > 0 && hasLegacy {
+                return "\(prefix) · \(formalCount) 场 · 另有自由记录"
+            }
+            if formalCount > 0 {
+                return "\(prefix) · \(formalCount) 场"
+            }
+            return prefix
+        }()
+
+        let completedSessions = selectedDayCompletedSessions
+        let completedSessionIds = Set(completedSessions.map(\.id))
+        let completedLogs = selectedDayLogs.filter { log in
+            guard let sid = log.sessionId else { return false }
+            return completedSessionIds.contains(sid)
+        }
+        let totalCompletedDurationSec = completedSessions.reduce(0) { $0 + max(0, $1.durationSeconds) }
+        let completedStrengthLogs = completedLogs.filter { $0.phase == .strength }
+        let totalCompletedVolumeKg = completedStrengthLogs.reduce(0.0) { $0 + $1.volumeInKg }
+        let totalCompletedDistKm = completedLogs.reduce(0.0) { $0 + max(0, $1.distanceKm) }
+        let totalCompletedTimedMins = completedLogs.filter { $0.unit == "min" }.reduce(0.0) { $0 + $1.durationMinutes }
+        let completedWeightKg = WorkoutCalorieEstimator.effectiveBodyWeightKg(
+            latestRecordedKg: bodyRecords.first(where: \.hasWeight)?.weightKg,
+            sex: AIConfigStore.shared.bodySex
+        )
+        let totalCompletedKcal = Int(WorkoutCalorieEstimator.dailyBurnSummary(
+            logs: completedLogs,
+            sessions: completedSessions,
+            bodyWeightKg: completedWeightKg
+        ).totalBurnedKcal.rounded())
+
+        let subtitleText: String = {
+            var parts: [String] = []
+            if !selectedDayInProgressSessions.isEmpty {
+                parts.append(L10n.pick(
+                    zhHans: "进行中 \(selectedDayInProgressSessions.count) 场",
+                    zhHant: "進行中 \(selectedDayInProgressSessions.count) 場",
+                    en: "\(selectedDayInProgressSessions.count) active",
+                    ja: "実施中 \(selectedDayInProgressSessions.count) 件"
+                ))
+            }
+            if !selectedDayPlannedSessions.isEmpty {
+                parts.append(L10n.pick(
+                    zhHans: "待开始 \(selectedDayPlannedSessions.count) 场",
+                    zhHant: "待開始 \(selectedDayPlannedSessions.count) 場",
+                    en: "\(selectedDayPlannedSessions.count) planned",
+                    ja: "予定 \(selectedDayPlannedSessions.count) 件"
+                ))
+            }
+            if !completedSessions.isEmpty {
+                parts.append(L10n.pick(
+                    zhHans: "已完成 \(completedSessions.count) 场",
+                    zhHant: "已完成 \(completedSessions.count) 場",
+                    en: "\(completedSessions.count) done",
+                    ja: "完了 \(completedSessions.count) 件"
+                ))
+                if totalCompletedDurationSec >= 60 {
+                    parts.append(formatCompactChineseDuration(totalCompletedDurationSec))
+                } else if totalCompletedTimedMins > 0 {
+                    parts.append("\(WorkoutSetLog.cleanNumber(totalCompletedTimedMins)) \(L10n.t("分钟"))")
+                }
+                if totalCompletedVolumeKg > 0 {
+                    parts.append("\(formattedThousands(Int(totalCompletedVolumeKg.rounded()))) kg")
+                } else if totalCompletedDistKm > 0 {
+                    parts.append("\(WorkoutSetLog.cleanNumber(totalCompletedDistKm)) km")
+                } else if !completedStrengthLogs.isEmpty {
+                    parts.append("\(completedStrengthLogs.count) \(L10n.t("组"))")
+                }
+                if totalCompletedKcal > 0 {
+                    parts.append("\(totalCompletedKcal) kcal")
+                }
+            }
+            return parts.joined(separator: " · ")
+        }()
+
+        return HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(titleText)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .monospacedDigit()
+
+                if !subtitleText.isEmpty {
+                    Text(subtitleText)
+                        .font(.caption)
+                        .foregroundStyle(NornirTheme.secondaryLabel)
+                        .monospacedDigit()
+                        .lineLimit(2)
+                }
+            }
+
+            Spacer(minLength: 6)
+
+            if isToday {
+                littleNornBadge(pose: totalTrainingDays >= 14 ? .crown : .fire, size: 36)
+            }
+
+            Button {
+                openNewTaskBuilder(isAdditionalSessionToday: true)
+            } label: {
+                Label(isToday ? "加练" : "新建一场", systemImage: "plus")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(NornirTheme.trainAccent)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isToday ? "加练一场" : "新建一场训练")
+        }
+        .padding(.horizontal, 4)
     }
 
     // State A: Live Active Workout Task
-    private func inProgressCard(_ session: WorkoutSession) -> some View {
+    private func inProgressCard(_ session: WorkoutSession, isMultiSession: Bool) -> some View {
         let items = session.plannedItems
         let sLogs = allLogs.filter { $0.sessionId == session.id }
         let completedItemIds = completedItemSet(for: items, sessionLogs: sLogs)
@@ -637,33 +824,49 @@ struct TrainView: View {
             return Double(num) / Double(denom)
         }()
         let nextExercise = items.first { !completedItemIds.contains($0.id) }
+        let timeHeader = sessionTimestampHeader(session)
 
         return NornirCard {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Label("训练进行中", systemImage: "record.circle.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(NornirTheme.trainAccent)
-
-                    Spacer()
-
-                    Text(session.title.isEmpty ? "自由训练" : session.title)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    if isMultiSession, let timeHeader {
+                        Text(timeHeader)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                        Spacer()
+                        Label("进行中", systemImage: "record.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NornirTheme.trainAccent)
+                    } else {
+                        Label("训练进行中", systemImage: "record.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(NornirTheme.trainAccent)
+                        Spacer()
+                        Text(session.title.isEmpty ? "自由训练" : session.title)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
 
                     Menu {
-                        Button("删除本次训练", systemImage: "trash", role: .destructive) {
+                        Button("删除本场训练", systemImage: "trash", role: .destructive) {
                             sessionPendingDelete = session
                         }
                     } label: {
                         Image(systemName: "ellipsis")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
-                            .frame(width: 30, height: 30)
+                            .frame(width: 32, height: 32)
                             .contentShape(Rectangle())
                     }
+                    .tint(.secondary)
                     .accessibilityLabel("进行中训练操作")
+                }
+
+                if isMultiSession {
+                    Text(session.title.isEmpty ? "自由训练" : session.title)
+                        .font(.title3.weight(.bold))
                 }
 
                 TimelineView(.periodic(from: .now, by: 1)) { timeline in
@@ -714,77 +917,97 @@ struct TrainView: View {
         }
     }
 
-    // State B: Completed Today's Workout — Quiet, Rewarding Apple Health Receipt (Zero Nagging CTAs!)
-    private func completedCard(sessions: [WorkoutSession]) -> some View {
-        let primarySession = sessions.last
-        let sessionIds = Set(sessions.map(\.id))
-        let daySessionLogs = selectedDayLogs.filter { log in
-            if let sid = log.sessionId { return sessionIds.contains(sid) }
-            return false
-        }
-
-        let totalDurationSec = sessions.reduce(0) { $0 + max(0, $1.durationSeconds) }
-        let strengthLogs = daySessionLogs.filter { $0.phase == .strength }
+    // State B: Independent Per-Session Completed Receipt Card
+    private func completedSessionCard(_ session: WorkoutSession, isMultiSession: Bool) -> some View {
+        let sLogs = selectedDayLogs.filter { $0.sessionId == session.id }
+        let durationSec = max(0, session.durationSeconds)
+        let strengthLogs = sLogs.filter { $0.phase == .strength }
+        let cardioLogs = sLogs.filter { $0.phase == .cardio }
         let totalVolumeKg = strengthLogs.reduce(0.0) { $0 + $1.volumeInKg }
-        let totalCardioDist = daySessionLogs.reduce(0.0) { $0 + max(0, $1.distanceKm) }
-        let totalCardioKcal = daySessionLogs.reduce(0.0) { $0 + max(0, $1.caloriesBurned) }
-        let totalTimedMins = daySessionLogs.filter { $0.unit == "min" }.reduce(0.0) { $0 + $1.durationMinutes }
-        let isPureCardio = strengthLogs.isEmpty
+        let totalCardioDist = sLogs.reduce(0.0) { $0 + max(0, $1.distanceKm) }
+        let effectiveWeight = WorkoutCalorieEstimator.effectiveBodyWeightKg(
+            latestRecordedKg: bodyRecords.first(where: \.hasWeight)?.weightKg,
+            sex: AIConfigStore.shared.bodySex
+        )
+        let sessionBurn = WorkoutCalorieEstimator.dailyBurnSummary(
+            logs: sLogs,
+            sessions: [session],
+            bodyWeightKg: effectiveWeight
+        )
+        let totalCardioKcal = sessionBurn.totalBurnedKcal
+        let totalTimedMins = sLogs.filter { $0.unit == "min" }.reduce(0.0) { $0 + $1.durationMinutes }
+        let isPureCardio = strengthLogs.isEmpty && !cardioLogs.isEmpty
+        let isOnlyWarmupOrStretch = strengthLogs.isEmpty && cardioLogs.isEmpty
 
-        let lines = buildCompletedExerciseLines(from: daySessionLogs)
+        let lines = buildCompletedExerciseLines(from: sLogs)
+        let defaultLimit = isMultiSession ? 2 : 5
+        let isExpanded = expandedSessionIDs.contains(session.id)
+        let visibleLines = isExpanded ? lines : Array(lines.prefix(defaultLimit))
+        let hiddenCount = max(0, lines.count - defaultLimit)
+
         let isToday = calendar.isDateInToday(selectedDate)
+        let timeHeader = sessionTimestampHeader(session)
+        let sessionTitle = session.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "训练完成" : session.title
 
         return NornirCard {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Label(
-                        isToday ? "今日训练已完成" : "\(DayKeyFormatter.monthDayLabel(for: selectedDate)) · 已完成",
-                        systemImage: "checkmark.circle.fill"
-                    )
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(NornirTheme.trainAccent)
+            VStack(alignment: .leading, spacing: 12) {
+                // Header row
+                HStack(spacing: 8) {
+                    if isMultiSession {
+                        Text(timeHeader ?? "已完成场次")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
 
-                    Spacer()
+                        Spacer()
+
+                        Label("已完成", systemImage: "checkmark.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NornirTheme.trainAccent)
+                    } else {
+                        Label(
+                            isToday ? "今日训练已完成" : "\(DayKeyFormatter.monthDayLabel(for: selectedDate)) · 已完成",
+                            systemImage: "checkmark.circle.fill"
+                        )
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(NornirTheme.trainAccent)
+
+                        Spacer()
+
+                        Button {
+                            openNewTaskBuilder(isAdditionalSessionToday: true)
+                        } label: {
+                            Label(isToday ? "加练" : "新建", systemImage: "plus")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(NornirTheme.trainAccent)
+                                .padding(.horizontal, 4)
+                                .frame(minHeight: 32)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(isToday ? "加练一场" : "新建一场训练")
+                    }
 
                     Menu {
-                        if sessions.count > 1 {
-                            ForEach(sessions) { sess in
-                                Button("修正：\(sessionTimeSlotLabel(sess))", systemImage: "pencil") {
-                                    reopenSessionForReview(sess)
-                                }
-                            }
-                        } else if let primarySession {
-                            Button("修正重量 / 次数", systemImage: "pencil") {
-                                reopenSessionForReview(primarySession)
-                            }
+                        Button("编辑训练记录", systemImage: "pencil") {
+                            reopenSessionForReview(session)
                         }
-                        if let primarySession, !primarySession.plannedItems.isEmpty {
+                        if !session.plannedItems.isEmpty || !sLogs.isEmpty {
                             Button("存为训练模板", systemImage: "bookmark") {
-                                saveTemplateNameInput = primarySession.title.isEmpty ? "我的训练模板" : primarySession.title
-                                saveTemplateSourceSession = primarySession
+                                saveTemplateNameInput = session.title.isEmpty ? "我的训练模板" : session.title
+                                saveTemplateSourceSession = session
                             }
                         }
-                        Divider()
-                        Button("新建一场训练", systemImage: "plus") {
-                            openNewTaskBuilder(isAdditionalSessionToday: true)
-                        }
-                        Button("同步到 Apple 日历", systemImage: "calendar.badge.plus") {
+                        Button("同步当天训练到 Apple 日历", systemImage: "calendar.badge.plus") {
+                            let allDayDuration = selectedDayCompletedSessions.reduce(0) { $0 + max(0, $1.durationSeconds) }
                             syncSelectedDayToAppleCalendar(
-                                sessionTitle: sessions.count == 1 ? primarySession?.title : nil,
-                                durationSeconds: totalDurationSec
+                                sessionTitle: selectedDayCompletedSessions.count == 1 ? session.title : nil,
+                                durationSeconds: allDayDuration
                             )
                         }
                         Divider()
-                        if sessions.count > 1 {
-                            ForEach(sessions) { sess in
-                                Button("删除：\(sessionTimeSlotLabel(sess))", systemImage: "trash", role: .destructive) {
-                                    sessionPendingDelete = sess
-                                }
-                            }
-                        } else if let primarySession {
-                            Button("删除本次训练", systemImage: "trash", role: .destructive) {
-                                sessionPendingDelete = primarySession
-                            }
+                        Button("删除本场训练", systemImage: "trash", role: .destructive) {
+                            sessionPendingDelete = session
                         }
                     } label: {
                         Image(systemName: "ellipsis")
@@ -793,27 +1016,28 @@ struct TrainView: View {
                             .frame(width: 32, height: 32)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("已完成训练操作")
+                    .tint(.secondary)
+                    .accessibilityLabel("本场训练操作")
                 }
 
-                if sessions.count > 1 {
-                    HStack(alignment: .center, spacing: 10) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("今天共完成 \(sessions.count) 场训练")
-                                .font(.title2.weight(.bold))
-                            Text(sessions.map { sessionTimeSlotLabel($0) }.joined(separator: " · "))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 4)
-                        if isToday {
-                            littleNornBadge(pose: totalTrainingDays >= 14 ? .crown : .fire, size: 44)
-                        }
-                    }
+                // Title row (single session shows time stamp subtitle + Little Norn badge; multi-session stays crisp & compact)
+                if isMultiSession {
+                    Text(sessionTitle)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.primary)
                 } else {
                     HStack(alignment: .center, spacing: 10) {
-                        Text(primarySession?.title.isEmpty == false ? primarySession!.title : "训练完成")
-                            .font(.title2.weight(.bold))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(sessionTitle)
+                                .font(.title2.weight(.bold))
+                                .foregroundStyle(.primary)
+                            if let timeHeader {
+                                Text(timeHeader)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                        }
                         Spacer(minLength: 4)
                         if isToday {
                             littleNornBadge(pose: totalTrainingDays >= 14 ? .crown : .fire, size: 44)
@@ -821,39 +1045,54 @@ struct TrainView: View {
                     }
                 }
 
+                // Per-session KPIs (always includes 消耗 kcal for strength, hybrid, cardio, warmup & stretch)
                 HStack(spacing: 0) {
                     receiptKPI(
-                        value: DayKeyFormatter.formatDurationMMSS(totalDurationSec),
-                        label: "训练时长"
+                        value: DayKeyFormatter.formatDurationMMSS(durationSec),
+                        label: "训练时长",
+                        compact: isMultiSession || (!isPureCardio && !isOnlyWarmupOrStretch && totalCardioKcal > 0)
                     )
-                    Divider().frame(height: 32).padding(.horizontal, 10)
+                    Divider().frame(height: 28).padding(.horizontal, 6)
 
                     if isPureCardio {
                         if totalCardioDist > 0 {
-                            receiptKPI(value: WorkoutSetLog.cleanNumber(totalCardioDist), label: "距离 km")
+                            receiptKPI(value: WorkoutSetLog.cleanNumber(totalCardioDist), label: "距离 km", compact: isMultiSession)
                         } else {
-                            receiptKPI(value: WorkoutSetLog.cleanNumber(totalTimedMins), label: "计时分钟")
+                            receiptKPI(value: WorkoutSetLog.cleanNumber(totalTimedMins), label: "计时分钟", compact: isMultiSession)
                         }
                         if totalCardioKcal > 0 {
-                            Divider().frame(height: 32).padding(.horizontal, 10)
-                            receiptKPI(value: "\(Int(totalCardioKcal.rounded()))", label: "消耗 kcal")
+                            Divider().frame(height: 28).padding(.horizontal, 6)
+                            receiptKPI(value: "\(Int(totalCardioKcal.rounded()))", label: "消耗 kcal", compact: isMultiSession)
+                        }
+                    } else if isOnlyWarmupOrStretch {
+                        receiptKPI(value: "\(lines.count)", label: "完成动作", compact: isMultiSession)
+                        if totalCardioKcal > 0 {
+                            Divider().frame(height: 28).padding(.horizontal, 6)
+                            receiptKPI(value: "\(Int(totalCardioKcal.rounded()))", label: "消耗 kcal", compact: isMultiSession)
                         }
                     } else {
-                        receiptKPI(value: "\(strengthLogs.count)", label: "力量组数")
-                        Divider().frame(height: 32).padding(.horizontal, 10)
+                        let useCompact = isMultiSession || totalCardioKcal > 0
+                        receiptKPI(value: "\(strengthLogs.count)", label: "力量组数", compact: useCompact)
+                        Divider().frame(height: 28).padding(.horizontal, 6)
                         receiptKPI(
                             value: totalVolumeKg > 0 ? formattedThousands(Int(totalVolumeKg.rounded())) : "\(lines.count)",
-                            label: totalVolumeKg > 0 ? "容量 kg" : "完成动作"
+                            label: totalVolumeKg > 0 ? "容量 kg" : "完成动作",
+                            compact: useCompact
                         )
+                        if totalCardioKcal > 0 {
+                            Divider().frame(height: 28).padding(.horizontal, 6)
+                            receiptKPI(value: "\(Int(totalCardioKcal.rounded()))", label: "消耗 kcal", compact: useCompact)
+                        }
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, 2)
 
+                // Exercise list with independent smart collapse
                 if !lines.isEmpty {
                     Divider()
 
                     VStack(spacing: 0) {
-                        ForEach(Array(lines.enumerated()), id: \.element.id) { idx, line in
+                        ForEach(Array(visibleLines.enumerated()), id: \.element.id) { idx, line in
                             if idx > 0 {
                                 Divider()
                             }
@@ -887,26 +1126,50 @@ struct TrainView: View {
                             }
                             .buttonStyle(.plain)
                         }
+
+                        if hiddenCount > 0 {
+                            Divider()
+                            Button {
+                                withAnimation(NornirMotion.standard(reduceMotion: reduceMotion)) {
+                                    if isExpanded {
+                                        expandedSessionIDs.remove(session.id)
+                                    } else {
+                                        expandedSessionIDs.insert(session.id)
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Text(isExpanded ? "收起动作" : "展开其余 \(hiddenCount) 个动作")
+                                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(NornirTheme.trainAccent)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
             }
         }
     }
 
-    // State C: Planned Day
-    private var plannedCard: some View {
-        let planned = selectedDayPlannedSession
-        let weekly = resolvedPlanForSelectedDate
-        let template = (planned?.templateKey ?? weekly?.templateKey).flatMap { templateByKey[$0] }
-
+    // State C1: Persisted Planned Session Card (supports 1 or multiple planned sessions on the same day)
+    private func plannedSessionCard(
+        _ planned: WorkoutSession,
+        isMultiSession: Bool,
+        isPrimaryAction: Bool
+    ) -> some View {
+        let template = planned.templateKey.flatMap { templateByKey[$0] }
         let displayTitle: String = {
-            if let planned, !planned.title.isEmpty { return planned.title }
-            if let weekly, !weekly.title.isEmpty { return weekly.title }
+            if !planned.title.isEmpty { return planned.title }
             return template?.name ?? "训练计划"
         }()
 
         let previewItems: [WorkoutSessionItem] = {
-            if let planned { return planned.plannedItems }
+            if !planned.plannedItems.isEmpty { return planned.plannedItems }
             if let template {
                 return WorkoutPlanResolver.buildSessionItems(
                     from: template,
@@ -927,19 +1190,33 @@ struct TrainView: View {
             return parts.isEmpty ? "点击调整添加动作" : parts.joined(separator: " · ")
         }()
 
+        let defaultLimit = isMultiSession ? 2 : 5
+        let isExpanded = expandedSessionIDs.contains(planned.id)
+        let visibleItems = isExpanded ? previewItems : Array(previewItems.prefix(defaultLimit))
+        let hiddenCount = max(0, previewItems.count - defaultLimit)
+
         return NornirCard {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(NornirTheme.trainAccent)
-                            .frame(width: 7, height: 7)
-                        Text(dateKickerText)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    if isMultiSession {
+                        Text(calendar.isDateInToday(selectedDate) ? "今日计划" : "当日计划")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
+                        Spacer()
+                        Label("待开始", systemImage: "circle")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(NornirTheme.trainAccent)
+                                .frame(width: 7, height: 7)
+                            Text(dateKickerText)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
                     }
-
-                    Spacer()
 
                     Button {
                         hapticTick += 1
@@ -947,9 +1224,9 @@ struct TrainView: View {
                             targetDate: selectedDate,
                             existingSession: planned,
                             prefillTitle: displayTitle,
-                            prefillTemplateKey: planned?.templateKey ?? weekly?.templateKey,
+                            prefillTemplateKey: planned.templateKey,
                             prefillItems: previewItems,
-                            isAdditionalSessionToday: false
+                            isAdditionalSessionToday: isMultiSession
                         )
                     } label: {
                         HStack(spacing: 2) {
@@ -963,22 +1240,40 @@ struct TrainView: View {
                     .buttonStyle(.plain)
 
                     Menu {
-                        Button("删除当日计划", systemImage: "trash", role: .destructive) {
-                            showDeletePlannedConfirm = true
+                        Button("调整本场计划", systemImage: "pencil") {
+                            hapticTick += 1
+                            taskBuilderRequest = TaskBuilderRequest(
+                                targetDate: selectedDate,
+                                existingSession: planned,
+                                prefillTitle: displayTitle,
+                                prefillTemplateKey: planned.templateKey,
+                                prefillItems: previewItems,
+                                isAdditionalSessionToday: isMultiSession
+                            )
+                        }
+                        if !isMultiSession {
+                            Button("加练一场", systemImage: "plus") {
+                                openNewTaskBuilder(isAdditionalSessionToday: true)
+                            }
+                        }
+                        Divider()
+                        Button("删除本场计划", systemImage: "trash", role: .destructive) {
+                            sessionPendingDelete = planned
                         }
                     } label: {
                         Image(systemName: "ellipsis")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
-                            .frame(width: 28, height: 28)
+                            .frame(width: 30, height: 30)
                             .contentShape(Rectangle())
                     }
+                    .tint(.secondary)
                     .accessibilityLabel("计划操作")
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(displayTitle)
-                        .font(.title2.weight(.bold))
+                        .font(isMultiSession ? .title3.weight(.bold) : .title2.weight(.bold))
                     Text(subtitleText)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -989,7 +1284,7 @@ struct TrainView: View {
                     Divider()
 
                     VStack(spacing: 0) {
-                        ForEach(Array(previewItems.prefix(5).enumerated()), id: \.element.id) { idx, item in
+                        ForEach(Array(visibleItems.enumerated()), id: \.element.id) { idx, item in
                             if idx > 0 {
                                 Divider()
                             }
@@ -1009,35 +1304,244 @@ struct TrainView: View {
                             .frame(minHeight: 44)
                         }
 
-                        if previewItems.count > 5 {
-                            Text("还有 \(previewItems.count - 5) 个动作…")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.top, 6)
+                        if hiddenCount > 0 {
+                            Divider()
+                            Button {
+                                withAnimation(NornirMotion.standard(reduceMotion: reduceMotion)) {
+                                    if isExpanded {
+                                        expandedSessionIDs.remove(planned.id)
+                                    } else {
+                                        expandedSessionIDs.insert(planned.id)
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Text(isExpanded ? "收起动作" : "展开其余 \(hiddenCount) 个动作")
+                                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(NornirTheme.trainAccent)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
 
-                Button {
-                    startPlannedWorkoutImmediately(
-                        existingPlanned: planned,
-                        title: displayTitle,
-                        templateKey: planned?.templateKey ?? weekly?.templateKey,
-                        items: previewItems
-                    )
-                } label: {
-                    Label(
-                        calendar.isDateInToday(selectedDate) ? "开始今日训练" : "开始这场训练",
-                        systemImage: "play.fill"
-                    )
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 24)
+                if hasGlobalActiveWorkout {
+                    Text("当前已有训练正在进行，结束后可立即开始本场")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if isPrimaryAction {
+                    Button {
+                        startPlannedWorkoutImmediately(
+                            existingPlanned: planned,
+                            title: displayTitle,
+                            templateKey: planned.templateKey,
+                            items: previewItems
+                        )
+                    } label: {
+                        Label(
+                            calendar.isDateInToday(selectedDate) && !isMultiSession ? "开始今日训练" : "开始这场训练",
+                            systemImage: "play.fill"
+                        )
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 24)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .buttonBorderShape(.capsule)
+                    .tint(NornirTheme.trainFilledAccent)
+                } else {
+                    Button {
+                        startPlannedWorkoutImmediately(
+                            existingPlanned: planned,
+                            title: displayTitle,
+                            templateKey: planned.templateKey,
+                            items: previewItems
+                        )
+                    } label: {
+                        Label("开始这场训练", systemImage: "play.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 24)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .buttonBorderShape(.capsule)
+                    .tint(NornirTheme.trainAccent)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .buttonBorderShape(.capsule)
-                .tint(NornirTheme.trainFilledAccent)
+            }
+        }
+    }
+
+    // State C2: Virtual Weekly-Plan Projection Card (when day has no persisted sessions yet)
+    private func virtualWeeklyPlannedCard(_ weekly: WeeklyPlanEntry) -> some View {
+        let template = weekly.templateKey.flatMap { templateByKey[$0] }
+        let displayTitle = !weekly.title.isEmpty ? weekly.title : (template?.name ?? "训练计划")
+        let previewItems: [WorkoutSessionItem] = {
+            if let template {
+                return WorkoutPlanResolver.buildSessionItems(
+                    from: template,
+                    allLogs: allLogs,
+                    equipmentsByKey: equipmentByKey
+                )
+            }
+            return []
+        }()
+
+        let totalSets = previewItems.filter { !$0.isTimed }.reduce(0) { $0 + $1.targetSetsCount }
+        let totalMins = previewItems.filter(\.isTimed).reduce(0) { $0 + $1.targetMinutes }
+        let subtitleText: String = {
+            var parts: [String] = []
+            if !previewItems.isEmpty { parts.append("\(previewItems.count) 个动作") }
+            if totalSets > 0 { parts.append("\(totalSets) 组") }
+            if totalMins > 0 { parts.append("\(WorkoutSetLog.cleanNumber(totalMins)) 分钟") }
+            return parts.isEmpty ? "点击调整添加动作" : parts.joined(separator: " · ")
+        }()
+
+        let visibleItems = isVirtualPlanExpanded ? previewItems : Array(previewItems.prefix(5))
+        let hiddenCount = max(0, previewItems.count - 5)
+
+        return NornirCard {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(NornirTheme.trainAccent)
+                            .frame(width: 7, height: 7)
+                        Text(dateKickerText)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer()
+
+                    Button {
+                        hapticTick += 1
+                        taskBuilderRequest = TaskBuilderRequest(
+                            targetDate: selectedDate,
+                            existingSession: nil,
+                            prefillTitle: displayTitle,
+                            prefillTemplateKey: weekly.templateKey,
+                            prefillItems: previewItems,
+                            isAdditionalSessionToday: false
+                        )
+                    } label: {
+                        HStack(spacing: 2) {
+                            Text("调整")
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+
+                    Menu {
+                        Button("额外加练一场", systemImage: "plus") {
+                            materializeWeeklyPlanAndOpenAdditionalBuilder(
+                                title: displayTitle,
+                                templateKey: weekly.templateKey,
+                                items: previewItems
+                            )
+                        }
+                        Divider()
+                        Button("取消当天周安排", systemImage: "trash", role: .destructive) {
+                            showDeletePlannedConfirm = true
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .tint(.secondary)
+                    .accessibilityLabel("计划操作")
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(displayTitle)
+                        .font(.title2.weight(.bold))
+                    Text(subtitleText)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+
+                if !previewItems.isEmpty {
+                    Divider()
+
+                    VStack(spacing: 0) {
+                        ForEach(Array(visibleItems.enumerated()), id: \.element.id) { idx, item in
+                            if idx > 0 {
+                                Divider()
+                            }
+                            HStack(spacing: 10) {
+                                Text(item.equipmentName)
+                                    .font(.body)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+
+                                Spacer(minLength: 8)
+
+                                Text(item.compactTargetLabel)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            .frame(minHeight: 44)
+                        }
+
+                        if hiddenCount > 0 {
+                            Divider()
+                            Button {
+                                withAnimation(NornirMotion.standard(reduceMotion: reduceMotion)) {
+                                    isVirtualPlanExpanded.toggle()
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Text(isVirtualPlanExpanded ? "收起动作" : "展开其余 \(hiddenCount) 个动作")
+                                    Image(systemName: isVirtualPlanExpanded ? "chevron.up" : "chevron.down")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(NornirTheme.trainAccent)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                if hasGlobalActiveWorkout {
+                    Text("当前已有训练正在进行，结束后可开始本场")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Button {
+                        startPlannedWorkoutImmediately(
+                            existingPlanned: nil,
+                            title: displayTitle,
+                            templateKey: weekly.templateKey,
+                            items: previewItems
+                        )
+                    } label: {
+                        Label(
+                            calendar.isDateInToday(selectedDate) ? "开始今日训练" : "开始这场训练",
+                            systemImage: "play.fill"
+                        )
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 24)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .buttonBorderShape(.capsule)
+                    .tint(NornirTheme.trainFilledAccent)
+                }
             }
         }
     }
@@ -1143,29 +1647,51 @@ struct TrainView: View {
     }
 
     // State F: Legacy Pre-Redesign Recorded Logs (No Fake Duration)
-    private func legacyRecordedCard(logs: [WorkoutSetLog]) -> some View {
+    private func legacyRecordedCard(logs: [WorkoutSetLog], isMultiSession: Bool) -> some View {
         let strengthLogs = logs.filter { $0.phase == .strength }
         let totalVol = strengthLogs.reduce(0.0) { $0 + $1.volumeInKg }
         let lines = buildCompletedExerciseLines(from: logs)
+        let defaultLimit = isMultiSession ? 2 : 5
+        let visibleLines = isLegacyCardExpanded ? lines : Array(lines.prefix(defaultLimit))
+        let hiddenCount = max(0, lines.count - defaultLimit)
+        let isToday = calendar.isDateInToday(selectedDate)
 
         return NornirCard {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Label("自由训练 · 已完成", systemImage: "checkmark.circle.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(NornirTheme.trainAccent)
+                    if isMultiSession {
+                        Text("自由训练记录")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Label("已记录", systemImage: "checkmark.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NornirTheme.trainAccent)
+                    } else {
+                        Label("自由训练 · 已完成", systemImage: "checkmark.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(NornirTheme.trainAccent)
 
-                    Text("计划外")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Color(.tertiarySystemGroupedBackground), in: Capsule())
+                        Text("计划外")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color(.tertiarySystemGroupedBackground), in: Capsule())
 
-                    Spacer()
+                        Spacer()
 
-                    if calendar.isDateInToday(selectedDate) {
-                        littleNornBadge(pose: totalTrainingDays >= 14 ? .crown : .fire, size: 36)
+                        Button {
+                            openNewTaskBuilder(isAdditionalSessionToday: true)
+                        } label: {
+                            Label(isToday ? "加练" : "新建", systemImage: "plus")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(NornirTheme.trainAccent)
+                                .padding(.horizontal, 4)
+                                .frame(minHeight: 32)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
 
                     Menu {
@@ -1176,7 +1702,7 @@ struct TrainView: View {
                             syncSelectedDayToAppleCalendar(sessionTitle: nil, durationSeconds: 0)
                         }
                         Divider()
-                        Button("删除当日记录", systemImage: "trash", role: .destructive) {
+                        Button("删除自由记录", systemImage: "trash", role: .destructive) {
                             showDeleteLegacyConfirm = true
                         }
                     } label: {
@@ -1184,15 +1710,28 @@ struct TrainView: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 32, height: 32)
                     }
+                    .tint(.secondary)
+                }
+
+                if isMultiSession {
+                    Text("自由训练记录")
+                        .font(.title3.weight(.bold))
+                } else if isToday {
+                    HStack {
+                        Text("自由训练")
+                            .font(.title2.weight(.bold))
+                        Spacer()
+                        littleNornBadge(pose: totalTrainingDays >= 14 ? .crown : .fire, size: 44)
+                    }
                 }
 
                 HStack(spacing: 0) {
-                    receiptKPI(value: "\(lines.count)", label: "记录动作")
-                    Divider().frame(height: 32).padding(.horizontal, 10)
-                    receiptKPI(value: "\(strengthLogs.count)", label: "力量组数")
+                    receiptKPI(value: "\(lines.count)", label: "记录动作", compact: isMultiSession)
+                    Divider().frame(height: 30).padding(.horizontal, 10)
+                    receiptKPI(value: "\(strengthLogs.count)", label: "力量组数", compact: isMultiSession)
                     if totalVol > 0 {
-                        Divider().frame(height: 32).padding(.horizontal, 10)
-                        receiptKPI(value: formattedThousands(Int(totalVol.rounded())), label: "容量 kg")
+                        Divider().frame(height: 30).padding(.horizontal, 10)
+                        receiptKPI(value: formattedThousands(Int(totalVol.rounded())), label: "容量 kg", compact: isMultiSession)
                     }
                 }
 
@@ -1200,7 +1739,7 @@ struct TrainView: View {
                     Divider()
 
                     VStack(spacing: 0) {
-                        ForEach(Array(lines.enumerated()), id: \.element.id) { idx, line in
+                        ForEach(Array(visibleLines.enumerated()), id: \.element.id) { idx, line in
                             if idx > 0 {
                                 Divider()
                             }
@@ -1218,6 +1757,26 @@ struct TrainView: View {
                                         .monospacedDigit()
                                 }
                                 .frame(minHeight: 44)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        if hiddenCount > 0 {
+                            Divider()
+                            Button {
+                                withAnimation(NornirMotion.standard(reduceMotion: reduceMotion)) {
+                                    isLegacyCardExpanded.toggle()
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Text(isLegacyCardExpanded ? "收起动作" : "展开其余 \(hiddenCount) 个动作")
+                                    Image(systemName: isLegacyCardExpanded ? "chevron.up" : "chevron.down")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(NornirTheme.trainAccent)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
@@ -1374,19 +1933,37 @@ struct TrainView: View {
         return "\(wd) · \(md)"
     }
 
-    private func receiptKPI(value: String, label: String) -> some View {
+    private func receiptKPI(value: String, label: String, compact: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(value)
-                .font(.title2.weight(.bold))
+                .font(compact ? .title3.weight(.bold) : .title2.weight(.bold))
                 .fontDesign(.rounded)
                 .monospacedDigit()
                 .minimumScaleFactor(0.75)
                 .lineLimit(1)
             Text(label)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(NornirTheme.secondaryLabel)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func materializeWeeklyPlanAndOpenAdditionalBuilder(
+        title: String,
+        templateKey: String?,
+        items: [WorkoutSessionItem]
+    ) {
+        let materialized = WorkoutSession(
+            dayKey: selectedDayKey,
+            title: title,
+            templateKey: templateKey,
+            status: .planned,
+            plannedItems: items,
+            updatedAt: Date()
+        )
+        modelContext.insert(materialized)
+        try? modelContext.save()
+        openNewTaskBuilder(isAdditionalSessionToday: true)
     }
 
     private func startPlannedWorkoutImmediately(
@@ -1665,16 +2242,16 @@ struct TrainView: View {
             let summary: String
             if isStrength {
                 let maxW = items.map(\.weight).max() ?? 0
-                let weightText = maxW > 0 ? "\(WorkoutSetLog.cleanNumber(maxW)) \(first.unit)" : "自重"
-                summary = "\(items.count) 组 · \(weightText)"
+                let weightText = maxW > 0 ? "\(WorkoutSetLog.cleanNumber(maxW)) \(first.unit)" : L10n.t("自重")
+                summary = "\(items.count) \(L10n.t("组")) · \(weightText)"
             } else {
                 let totalMins = items.reduce(0.0) { $0 + $1.durationMinutes }
-                summary = totalMins > 0 ? "\(WorkoutSetLog.cleanNumber(totalMins)) 分钟" : "已打卡"
+                summary = totalMins > 0 ? "\(WorkoutSetLog.cleanNumber(totalMins)) \(L10n.t("分钟"))" : L10n.t("已打卡")
             }
             return CompletedExerciseLine(
                 id: key,
                 equipmentKey: first.equipmentKey,
-                name: first.equipmentNameSnapshot,
+                name: first.localizedEquipmentName,
                 isPR: hasPR,
                 summary: summary,
                 isStrength: isStrength
@@ -1682,11 +2259,42 @@ struct TrainView: View {
         }
     }
 
-    private func sessionTimeSlotLabel(_ session: WorkoutSession) -> String {
-        let hour = calendar.component(.hour, from: session.startedAt ?? session.updatedAt)
-        let prefix = hour < 12 ? "早间" : (hour < 18 ? "午后" : "晚间")
-        let title = session.title.isEmpty ? "训练" : session.title
-        return "\(prefix) · \(title)"
+    private func sessionTimestampHeader(_ session: WorkoutSession) -> String? {
+        guard let startedAt = session.startedAt else { return nil }
+        let hour = calendar.component(.hour, from: startedAt)
+        let period: String = {
+            if hour < 12 { return L10n.pick(zhHans: "早间", zhHant: "早間", en: "Morning", ja: "朝") }
+            if hour < 18 { return L10n.pick(zhHans: "午后", zhHant: "午後", en: "Afternoon", ja: "午後") }
+            return L10n.pick(zhHans: "晚间", zhHant: "晚間", en: "Evening", ja: "夜")
+        }()
+        return "\(period) · \(DayKeyFormatter.timeString(for: startedAt))"
+    }
+
+    private func formatCompactChineseDuration(_ seconds: Int) -> String {
+        let totalMins = max(1, Int((Double(seconds) / 60.0).rounded()))
+        let hrs = totalMins / 60
+        let mins = totalMins % 60
+        if hrs > 0 && mins > 0 {
+            return L10n.pick(
+                zhHans: "\(hrs) 小时 \(mins) 分钟",
+                zhHant: "\(hrs) 小時 \(mins) 分鐘",
+                en: "\(hrs)h \(mins)m",
+                ja: "\(hrs)時間\(mins)分"
+            )
+        } else if hrs > 0 {
+            return L10n.pick(
+                zhHans: "\(hrs) 小时",
+                zhHant: "\(hrs) 小時",
+                en: "\(hrs)h",
+                ja: "\(hrs)時間"
+            )
+        }
+        return L10n.pick(
+            zhHans: "\(mins) 分钟",
+            zhHant: "\(mins) 分鐘",
+            en: "\(mins) min",
+            ja: "\(mins)分"
+        )
     }
 
     private func formattedThousands(_ number: Int) -> String {

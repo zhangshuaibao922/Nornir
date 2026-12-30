@@ -13,9 +13,6 @@ import java.util.Locale
 object DayKeyFormatter {
     private val zoneId: ZoneId get() = ZoneId.systemDefault()
     private val dayKeyFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
-    private val monthTitleFmt = DateTimeFormatter.ofPattern("yyyy年M月", Locale.SIMPLIFIED_CHINESE)
-    private val shortDateFmt = DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.SIMPLIFIED_CHINESE)
-    private val monthDayFmt = DateTimeFormatter.ofPattern("M月d日", Locale.SIMPLIFIED_CHINESE)
     private val dotMonthDayFmt = DateTimeFormatter.ofPattern("MM.dd", Locale.US)
     private val timeFmt = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
 
@@ -32,12 +29,24 @@ object DayKeyFormatter {
     fun monthPrefix(yearMonth: YearMonth): String =
         String.format(Locale.US, "%04d-%02d-", yearMonth.year, yearMonth.monthValue)
 
-    fun monthTitle(yearMonth: YearMonth): String = yearMonth.format(monthTitleFmt)
+    fun monthTitle(yearMonth: YearMonth): String {
+        val lang = L10n.currentLanguage
+        val pattern = if (lang == AppLanguage.EN) "MMM yyyy" else "yyyy年M月"
+        return yearMonth.format(DateTimeFormatter.ofPattern(pattern, lang.toLocale()))
+    }
 
     fun shortDateTitle(date: LocalDate, today: LocalDate = LocalDate.now()): String = when (date) {
-        today -> "今天"
-        today.minusDays(1) -> "昨天"
-        else -> date.format(shortDateFmt)
+        today -> L10n.t("今天")
+        today.minusDays(1) -> L10n.t("昨天")
+        else -> {
+            val lang = L10n.currentLanguage
+            val pattern = when (lang) {
+                AppLanguage.EN -> "EEE, MMM d"
+                AppLanguage.JA -> "M月d日(EEE)"
+                else -> "M月d日 EEEE"
+            }
+            date.format(DateTimeFormatter.ofPattern(pattern, lang.toLocale()))
+        }
     }
 
     fun timeString(epochMillis: Long): String =
@@ -86,23 +95,30 @@ object DayKeyFormatter {
     fun weekRangeFullLabel(date: LocalDate): String {
         val start = weekStartDate(date)
         val end = start.plusDays(6)
-        return "${start.format(monthDayFmt)} — ${end.format(monthDayFmt)}"
+        return "${monthDayLabel(start)} — ${monthDayLabel(end)}"
     }
 
-    fun monthDayLabel(date: LocalDate): String = date.format(monthDayFmt)
-
-    fun weekdayShortLabel(isoWeekday: Int): String = when (isoWeekday) {
-        1 -> "一"
-        2 -> "二"
-        3 -> "三"
-        4 -> "四"
-        5 -> "五"
-        6 -> "六"
-        7 -> "日"
-        else -> "一"
+    fun monthDayLabel(date: LocalDate): String {
+        val lang = L10n.currentLanguage
+        val pattern = if (lang == AppLanguage.EN) "MMM d" else "M月d日"
+        return date.format(DateTimeFormatter.ofPattern(pattern, lang.toLocale()))
     }
 
-    fun weekdayFullLabel(isoWeekday: Int): String = "周${weekdayShortLabel(isoWeekday)}"
+    fun weekdayShortLabel(isoWeekday: Int): String {
+        val labels = when (L10n.currentLanguage) {
+            AppLanguage.EN -> listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+            AppLanguage.JA -> listOf("月", "火", "水", "木", "金", "土", "日")
+            else -> listOf("一", "二", "三", "四", "五", "六", "日")
+        }
+        return labels.getOrElse(isoWeekday - 1) { labels[0] }
+    }
+
+    fun weekdayFullLabel(isoWeekday: Int): String = when (L10n.currentLanguage) {
+        AppLanguage.EN -> weekdayShortLabel(isoWeekday)
+        AppLanguage.JA -> "${weekdayShortLabel(isoWeekday)}曜"
+        AppLanguage.ZH_HANT -> "週${weekdayShortLabel(isoWeekday)}"
+        else -> "周${weekdayShortLabel(isoWeekday)}"
+    }
 
     fun formatDurationMMSS(seconds: Int): String {
         val clamped = seconds.coerceAtLeast(0)

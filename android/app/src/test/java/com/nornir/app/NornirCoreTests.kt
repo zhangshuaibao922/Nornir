@@ -24,15 +24,21 @@ import com.nornir.app.data.prefs.AIAssistantDataScope
 import com.nornir.app.data.prefs.ConfigStore
 import com.nornir.app.data.prefs.LaunchTabPreference
 import com.nornir.app.domain.AIVisionClient
+import com.nornir.app.domain.AppCurrency
+import com.nornir.app.domain.AppLanguage
 import com.nornir.app.domain.AssistantConversationStore
 import com.nornir.app.domain.BodyCompositionAdvisor
 import com.nornir.app.domain.DayKeyFormatter
 import com.nornir.app.domain.EquipmentMatchOutcome
 import com.nornir.app.domain.ExpenseParser
+import com.nornir.app.domain.L10n
 import com.nornir.app.domain.NornirAIToolDefinitions
 import com.nornir.app.domain.NornirEquipmentMatcher
 import com.nornir.app.domain.ParsedExpense
 import com.nornir.app.domain.WorkoutAnalytics
+import com.nornir.app.domain.CardioEquipmentSpec
+import com.nornir.app.domain.CardioMetricKind
+import com.nornir.app.domain.WorkoutCalorieEstimator
 import com.nornir.app.domain.WorkoutFlowAdvisor
 import com.nornir.app.domain.WorkoutPlanResolver
 import com.nornir.app.domain.WorkoutTemplateSeeder
@@ -123,30 +129,111 @@ class NornirCoreTests {
 
     @Test
     fun testPaymentNotificationParsingAndFiltering() {
-        val wechatExpense = ExpenseParser.parsePaymentNotification(
-            packageName = "com.tencent.mm",
-            title = "微信支付",
-            body = "向星巴克付款¥32.00"
+        // 1. WeChat notifications (including chat messages mentioning "80" + 支付/消费/购买) MUST ALWAYS BE BLOCKED!
+        assertNull(
+            ExpenseParser.parsePaymentNotification(
+                packageName = "com.tencent.mm",
+                title = "张三",
+                body = "昨天买蛋白粉消费80"
+            )
         )
-        assertNotNull(wechatExpense)
-        assertEquals(32.0, wechatExpense!!.amount, 0.001)
-        assertEquals("星巴克", wechatExpense.merchant)
-        assertEquals(PaymentSource.WECHAT_PAY, wechatExpense.source)
-        assertEquals(ExpenseCategory.DINING, wechatExpense.category)
+        assertNull(
+            ExpenseParser.parsePaymentNotification(
+                packageName = "com.tencent.mm",
+                title = "健身群",
+                body = "张三: 帮我支付80元吧"
+            )
+        )
+        assertNull(
+            ExpenseParser.parsePaymentNotification(
+                packageName = "com.tencent.mm",
+                title = "微信支付",
+                body = "向星巴克付款¥32.00"
+            )
+        )
+        assertFalse("com.tencent.mm" in ConfigStore.DEFAULT_MONITORED_PACKAGES)
+        assertTrue("com.android.mms" in ConfigStore.DEFAULT_MONITORED_PACKAGES)
 
-        val wechatChat = ExpenseParser.parsePaymentNotification(
-            packageName = "com.tencent.mm",
-            title = "张三",
-            body = "今天下班去健身房吗？"
+        // 2. Bank SMS deductions (扣款 -) via Android SMS app parse accurately
+        val bankDebit = ExpenseParser.parsePaymentNotification(
+            packageName = "com.android.mms",
+            title = "95555",
+            body = "【招商银行】您账户8821于12月30日18:20在瑞幸咖啡消费人民币27.50元，当前余额12500.00元。"
         )
-        assertNull(wechatChat)
+        assertNotNull(bankDebit)
+        assertEquals(27.50, bankDebit!!.amount, 0.001)
+        assertFalse(bankDebit.isIncome)
+        assertEquals("瑞幸咖啡", bankDebit.merchant)
+        assertEquals(PaymentSource.BANK_SMS, bankDebit.source)
+        assertEquals(ExpenseCategory.DINING, bankDebit.category)
 
-        val refundNotif = ExpenseParser.parsePaymentNotification(
-            packageName = "com.eg.android.AlipayGphone",
-            title = "支付宝",
-            body = "您有一笔退款¥45.00已到账"
+        val timestampOnlyDebit = ExpenseParser.parsePaymentNotification(
+            packageName = "com.android.mms",
+            title = "95555",
+            body = "【招商银行】您账户8821于12月30日18:20消费人民币27.50元，当前余额12500.00元。"
         )
-        assertNull(refundNotif)
+        assertNotNull(timestampOnlyDebit)
+        assertEquals(27.50, timestampOnlyDebit!!.amount, 0.001)
+        assertFalse(timestampOnlyDebit.isIncome)
+        assertEquals("招商银行扣款", timestampOnlyDebit.merchant)
+
+        val abcNegDebit = ExpenseParser.parsePaymentNotification(
+            packageName = "com.meizu.mms",
+            title = "95599",
+            body = "【农业银行】您尾号4321账户12月30日14:30完成微信支付交易人民币-80.00，余额1234.56。"
+        )
+        assertNotNull(abcNegDebit)
+        assertEquals(80.0, abcNegDebit!!.amount, 0.001)
+        assertFalse(abcNegDebit.isIncome)
+
+        // 3. Bank SMS credits / salary / transfer-in / refund (加款 +) parse accurately as income (+)
+        val salaryCredit = ExpenseParser.parsePaymentNotification(
+            packageName = "com.android.mms",
+            title = "95555",
+            body = "【招商银行】您账户8821于12月30日10:00工资入账人民币15000.00元，当前余额27500.00元。"
+        )
+        assertNotNull(salaryCredit)
+        assertEquals(15000.0, salaryCredit!!.amount, 0.001)
+        assertTrue(salaryCredit.isIncome)
+        assertEquals(ExpenseCategory.INCOME, salaryCredit.category)
+
+        val transferIn = ExpenseParser.parsePaymentNotification(
+            packageName = "com.android.mms",
+            title = "95588",
+            body = "【工商银行】您尾号1234卡12月30日15:20转入(支付宝提现)2000.00元，余额11800.00元。"
+        )
+        assertNotNull(transferIn)
+        assertEquals(2000.0, transferIn!!.amount, 0.001)
+        assertTrue(transferIn.isIncome)
+        assertEquals("支付宝提现", transferIn.merchant)
+
+        val refundCredit = ExpenseParser.parsePaymentNotification(
+            packageName = "com.android.mms",
+            title = "95533",
+            body = "【建设银行】您尾号5566信用卡消费退款人民币38.50元，已退回账户。"
+        )
+        assertNotNull(refundCredit)
+        assertEquals(38.50, refundCredit!!.amount, 0.001)
+        assertTrue(refundCredit.isIncome)
+
+        // 4. Personal SMS, OTPs with amounts, credit-card repayments, bill reminders, limit increases, ads, telecom MUST BE REJECTED
+        val noisySmsCases = listOf(
+            "13800138000" to "昨晚吃饭消费80元，转我一下",
+            "95555" to "【招商银行】动态码 123456，您正在进行消费人民币100.00元支付验证，请勿告知他人。",
+            "95555" to "【招商银行】您尾号8821信用卡还款人民币3200.00元已入账。",
+            "95555" to "【招商银行】您12月账单已出，本期应还款人民币3200.00元。",
+            "95588" to "【工商银行】您尾号1234卡余额不足，扣款80.00元失败。",
+            "95555" to "【招商银行】消费满100元最高返现80元，退订回TD。",
+            "10086" to "【中国移动】您本月已消费流量80MB，剩余20GB。",
+            "95555" to "【招商银行】您已成功提额，当前可用额度增加至50000元。",
+            "95555" to "【招商银行】您尾号8821信用卡积分增加80分，当前积分2800。"
+        )
+        for ((sender, body) in noisySmsCases) {
+            assertNull(
+                "Expected non-transaction SMS to be ignored: $sender -> $body",
+                ExpenseParser.parsePaymentNotification("com.android.mms", sender, body)
+            )
+        }
     }
 
     @Test
@@ -936,6 +1023,275 @@ class NornirCoreTests {
             ?.get("thought_signature")
             ?.let { (it as kotlinx.serialization.json.JsonPrimitive).content }
         assertEquals("sig_abc123", sig)
+    }
+
+    @Test
+    fun testExpenseDeductionSignNotFlippedByReceiptNoise() = kotlinx.coroutines.runBlocking {
+        val wechatWithFooter = """
+            12:34
+            支付成功
+            微信支付有优惠 满10减2
+            瑞幸咖啡
+            -¥27.50
+            收款方 瑞幸咖啡
+            付款方式 微信支付 零钱(剩余¥320.50)
+            申请退款 · 联系商户退款
+            支付有礼 金币已到账
+        """.trimIndent()
+        val wx = ExpenseParser.parsePaymentText(wechatWithFooter)
+        assertNotNull(wx)
+        assertEquals(27.50, wx!!.amount, 0.01)
+        assertFalse(wx.isIncome)
+
+        val alipayWithPromo = """
+            付款成功
+            ¥38.50
+            收款方：滴滴出行
+            付款方式：花呗
+            申请退款
+            笔笔返现 · 蚂蚁积分+2 · 余额宝转入
+        """.trimIndent()
+        val ali = ExpenseParser.parsePaymentText(alipayWithPromo)
+        assertNotNull(ali)
+        assertEquals(38.50, ali!!.amount, 0.01)
+        assertFalse(ali.isIncome)
+
+        val debitSms = "【招商银行】您尾号8821的信用卡在瑞幸咖啡消费人民币27.50元，消费已入账，当前余额12500.00元。"
+        val sms = ExpenseParser.parseBankDebitSMS(debitSms, allowRemoteAIFallback = false)
+        assertNotNull(sms)
+        assertEquals(27.50, sms!!.amount, 0.01)
+        assertFalse(sms.isIncome)
+
+        val realIncome = "收款成功\n+¥500.00\n已存入零钱"
+        val inc = ExpenseParser.parsePaymentText(realIncome)
+        assertNotNull(inc)
+        assertTrue(inc!!.isIncome)
+
+        val realRefund = "当前状态 已全额退款\n-¥38.50\n退款已到账"
+        val ref = ExpenseParser.parsePaymentText(realRefund)
+        assertNotNull(ref)
+        assertTrue(ref!!.isIncome)
+    }
+
+    @Test
+    fun testNutritionLabelOcrMathAndKjAutoCorrection() {
+        val ocr = """
+            高钙水牛乳豆乳餐包
+            净含量：65g
+            营养成分表
+            项目 每100克(g) NRV%
+            能量 1480 千焦(kJ) 18%
+            蛋白质 8.5克 14%
+            脂肪 14.0克 23%
+            碳水化合物 48.0克 16%
+        """.trimIndent()
+        val summary = com.nornir.app.domain.NutritionLabelOcrParser.parse(ocr)
+        assertTrue(summary.hasNutritionTable)
+        assertEquals(1480.0, summary.energyValue!!, 0.01)
+        assertEquals(65.0, summary.netWeightAmount!!, 0.01)
+        assertTrue(summary.promptReference.contains("354 kcal"))
+        assertTrue(summary.promptReference.contains("230 kcal"))
+
+        val kjBugJson = """
+            {
+              "title": "高钙水牛乳豆乳餐包",
+              "summary": "奶香浓郁",
+              "confidenceNote": "按100g估算",
+              "items": [
+                {"name": "高钙水牛乳豆乳餐包", "estimatedGrams": 100, "calories": 1155, "proteinGrams": 8, "carbsGrams": 46, "fatGrams": 6.5}
+              ]
+            }
+        """.trimIndent()
+        val fixed = AIVisionClient.parseMealAnalysis(kjBugJson)
+        assertEquals(276.0, fixed.totalCalories, 0.01)
+        assertTrue(fixed.confidenceNote.contains("千焦"))
+    }
+
+    @Test
+    fun testCardioEquipmentSpecAndCalorieEstimator() {
+        // 1. Elliptical uses 阻尼 (RESISTANCE), NEVER incline or speed
+        val ellipticalSpec = CardioEquipmentSpec.resolve("eq-elliptical", "椭圆机")
+        val ellipticalKinds = ellipticalSpec.fields.map { it.kind }
+        assertEquals(
+            listOf(CardioMetricKind.RESISTANCE, CardioMetricKind.DISTANCE, CardioMetricKind.CALORIES),
+            ellipticalKinds
+        )
+        assertEquals("阻尼 档", ellipticalSpec.fields.first().shortLabel)
+        assertFalse(CardioMetricKind.INCLINE in ellipticalKinds)
+        assertFalse(CardioMetricKind.SPEED in ellipticalKinds)
+
+        // 2. StairMaster uses 速度档 + 消耗, NEVER incline
+        val stairSpec = CardioEquipmentSpec.resolve("eq-stairmaster", "爬楼机")
+        assertEquals(
+            listOf(CardioMetricKind.RESISTANCE, CardioMetricKind.CALORIES),
+            stairSpec.fields.map { it.kind }
+        )
+
+        // 3. Treadmill keeps 坡度 + 速度 + 距离 + 消耗
+        val treadmillSpec = CardioEquipmentSpec.resolve("eq-treadmill", "跑步机")
+        assertEquals(
+            listOf(CardioMetricKind.INCLINE, CardioMetricKind.SPEED, CardioMetricKind.DISTANCE, CardioMetricKind.CALORIES),
+            treadmillSpec.fields.map { it.kind }
+        )
+
+        // 4. Elliptical cardioMetricsTags prints "阻尼 8 档"
+        val ellipticalLog = WorkoutSetLogEntity(
+            dayKey = "2026-12-30",
+            equipmentKey = "eq-elliptical",
+            equipmentNameSnapshot = "椭圆机",
+            categoryKeySnapshot = "cat-cardio",
+            phaseRaw = WorkoutPhase.CARDIO.rawValue,
+            weight = 30.0,
+            unit = "min",
+            reps = 1,
+            resistanceLevel = 8
+        )
+        assertTrue(ellipticalLog.cardioMetricsTags.contains("阻尼 8 档"))
+
+        // 5. Realistic MET & ACSM calorie burn math matching iOS 1:1
+        val ellipDefault = WorkoutCalorieEstimator.estimateCardioCalories(
+            equipmentKey = "eq-elliptical",
+            equipmentName = "椭圆机",
+            durationMinutes = 30.0,
+            bodyWeightKg = 70.0
+        )
+        val ellipLevel8 = WorkoutCalorieEstimator.estimateCardioCalories(
+            equipmentKey = "eq-elliptical",
+            equipmentName = "椭圆机",
+            durationMinutes = 30.0,
+            bodyWeightKg = 70.0,
+            resistanceLevel = 8
+        )
+        val ellipLevel12 = WorkoutCalorieEstimator.estimateCardioCalories(
+            equipmentKey = "eq-elliptical",
+            equipmentName = "椭圆机",
+            durationMinutes = 30.0,
+            bodyWeightKg = 70.0,
+            resistanceLevel = 12
+        )
+        assertEquals(193.0, ellipDefault, 0.01)
+        assertEquals(225.0, ellipLevel8, 0.01)
+        assertTrue(ellipLevel12 > ellipLevel8)
+
+        val treadmillIncline = WorkoutCalorieEstimator.estimateCardioCalories(
+            equipmentKey = "eq-treadmill",
+            equipmentName = "跑步机",
+            durationMinutes = 30.0,
+            bodyWeightKg = 70.0,
+            inclinePercent = 12.0,
+            speedKmh = 4.5
+        )
+        assertTrue(treadmillIncline in 265.0..280.0)
+
+        // 6. Daily burn summary combines auto-estimated cardio, explicit cardio, and clamped strength sets
+        val session = WorkoutSessionEntity(
+            dayKey = "2026-12-30",
+            title = "有氧 + 力量",
+            statusRaw = "completed",
+            durationSeconds = 5 * 3600
+        )
+        val cardioAuto = WorkoutSetLogEntity(
+            dayKey = "2026-12-30",
+            equipmentKey = "eq-elliptical",
+            equipmentNameSnapshot = "椭圆机",
+            categoryKeySnapshot = "cat-cardio",
+            phaseRaw = WorkoutPhase.CARDIO.rawValue,
+            weight = 30.0,
+            unit = "min",
+            reps = 1,
+            sessionId = session.id,
+            resistanceLevel = 8,
+            caloriesBurned = 0.0
+        )
+        val stairExplicit = WorkoutSetLogEntity(
+            dayKey = "2026-12-30",
+            equipmentKey = "eq-stairmaster",
+            equipmentNameSnapshot = "爬楼机",
+            categoryKeySnapshot = "cat-cardio",
+            phaseRaw = WorkoutPhase.CARDIO.rawValue,
+            weight = 20.0,
+            unit = "min",
+            reps = 1,
+            sessionId = session.id,
+            caloriesBurned = 210.0
+        )
+        val strengthSets = (1..4).map { idx ->
+            WorkoutSetLogEntity(
+                dayKey = "2026-12-30",
+                equipmentKey = "eq-bench-press",
+                equipmentNameSnapshot = "杠铃卧推",
+                categoryKeySnapshot = "cat-chest",
+                phaseRaw = WorkoutPhase.STRENGTH.rawValue,
+                setIndex = idx,
+                weight = 60.0,
+                unit = "kg",
+                reps = 10,
+                sessionId = session.id
+            )
+        }
+        val summary = WorkoutCalorieEstimator.dailyBurnSummary(
+            logs = listOf(cardioAuto, stairExplicit) + strengthSets,
+            sessions = listOf(session),
+            bodyWeightKg = 70.0
+        )
+        assertTrue(summary.hasWorkout)
+        assertEquals(435.0, summary.cardioKcal, 0.01)
+        assertTrue(summary.strengthKcal in 45.0..85.0)
+        assertEquals(summary.cardioKcal + summary.strengthKcal, summary.totalBurnedKcal, 0.01)
+
+        // 7. All cardio machines & muscle-group strength METs work (rowing, spin bike, jump rope, legs > arms)
+        val rowingKcal = WorkoutCalorieEstimator.estimateCardioCalories("eq-rowing-erg", "风阻划船机", 20.0, 70.0, resistanceLevel = 6)
+        val bikeKcal = WorkoutCalorieEstimator.estimateCardioCalories("eq-spin-bike", "动感单车 / 健身车", 30.0, 70.0, resistanceLevel = 8)
+        val jumpRopeKcal = WorkoutCalorieEstimator.estimateCardioCalories("eq-jump-rope", "跳绳 / 自由有氧", 15.0, 70.0)
+        assertTrue(rowingKcal > 150.0)
+        assertTrue(bikeKcal > 200.0)
+        assertTrue(jumpRopeKcal > 140.0)
+
+        val legSet = WorkoutCalorieEstimator.estimateStrengthSetCalories("cat-legs", "史密斯深蹲", 80.0, "kg", 10, 70.0)
+        val armSet = WorkoutCalorieEstimator.estimateStrengthSetCalories("cat-arms", "牧师凳弯举机", 15.0, "kg", 10, 70.0)
+        assertTrue(legSet > armSet)
+    }
+
+    @Test
+    fun testFourLanguageLocalizationAndGlobalBankSMS() {
+        val prevLang = L10n.preferredLanguage
+        val prevCurr = L10n.preferredCurrency
+        try {
+            L10n.update(AppLanguage.EN, AppCurrency.USD)
+            assertEquals("Train", L10n.t("训练"))
+            assertEquals("Meals", L10n.t("饮食"))
+            assertEquals("Spend", L10n.t("账单"))
+            assertEquals("Elliptical", L10n.equipmentName("eq-elliptical", "椭圆机"))
+            assertEquals("$", L10n.currencySymbol)
+
+            L10n.update(AppLanguage.JA, AppCurrency.JPY)
+            assertEquals("トレ", L10n.t("训练"))
+            assertEquals("クロストレーナー", L10n.equipmentName("eq-elliptical", "椭圆机"))
+            assertEquals("¥", L10n.currencySymbol)
+
+            L10n.update(AppLanguage.ZH_HANT, AppCurrency.TWD)
+            assertEquals("訓練", L10n.t("训练"))
+            assertEquals("橢圓機", L10n.equipmentName("eq-elliptical", "椭圆机"))
+            assertEquals("NT$", L10n.currencySymbol)
+
+            val usBank = ExpenseParser.parseBankTransactionSMS(
+                "Chase: Your card ending in 8821 was charged $18.50 at Starbucks.",
+                senderTitle = "Chase"
+            )
+            assertNotNull(usBank)
+            assertEquals(18.50, usBank!!.amount, 0.01)
+            assertFalse(usBank.isIncome)
+
+            val jpBank = ExpenseParser.parseBankTransactionSMS(
+                "【三井住友カード】ご利用のお知らせ：カード末尾8821にて 1,280円 のご利用がありました。",
+                senderTitle = "SMBC"
+            )
+            assertNotNull(jpBank)
+            assertEquals(1280.0, jpBank!!.amount, 0.01)
+            assertFalse(jpBank.isIncome)
+        } finally {
+            L10n.update(prevLang, prevCurr)
+        }
     }
 }
 

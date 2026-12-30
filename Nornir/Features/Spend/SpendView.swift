@@ -238,11 +238,13 @@ struct SpendView: View {
             return NornirTheme.spendAccent
         }()
 
+        let sym = config.currencySymbol
+
         let dailyAvgText: String = {
             if isFutureMonth { return "—" }
             let elapsedDays = isCurrentMonth ? currentDayOfMonth : daysInDisplayedMonth
             let avg = totalSpent / Double(max(1, elapsedDays))
-            return "¥\(Int(avg.rounded()).formatted())"
+            return "\(sym)\(Int(avg.rounded()).formatted())"
         }()
 
         let remainingDaysIncludingToday = max(1, daysInDisplayedMonth - currentDayOfMonth + 1)
@@ -284,7 +286,11 @@ struct SpendView: View {
 
                     Button(action: onOpenBudgetSettings) {
                         HStack(spacing: 3) {
-                            Text(isPastMonth ? "参考预算 ¥\(Int(budget).formatted())" : "预算 ¥\(Int(budget).formatted())")
+                            Text(
+                                isPastMonth
+                                    ? L10n.pick(zhHans: "参考预算 \(sym)\(Int(budget).formatted())", zhHant: "參考預算 \(sym)\(Int(budget).formatted())", en: "Budget \(sym)\(Int(budget).formatted())", ja: "予算 \(sym)\(Int(budget).formatted())")
+                                    : L10n.pick(zhHans: "预算 \(sym)\(Int(budget).formatted())", zhHant: "預算 \(sym)\(Int(budget).formatted())", en: "Budget \(sym)\(Int(budget).formatted())", ja: "予算 \(sym)\(Int(budget).formatted())")
+                            )
                                 .font(.caption.weight(.medium))
                                 .monospacedDigit()
                             Image(systemName: "chevron.right")
@@ -298,12 +304,16 @@ struct SpendView: View {
 
                 // Hero Total Spent
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(isCurrentMonth ? "本月支出" : "\(displayedYearMonth.month)月支出")
+                    Text(
+                        isCurrentMonth
+                            ? L10n.t("本月支出")
+                            : L10n.pick(zhHans: "\(displayedYearMonth.month)月支出", zhHant: "\(displayedYearMonth.month)月支出", en: "Spent", ja: "\(displayedYearMonth.month)月の支出")
+                    )
                         .font(.caption.weight(.medium))
                         .foregroundStyle(NornirTheme.secondaryLabel)
 
                     HStack(alignment: .lastTextBaseline, spacing: 3) {
-                        Text("¥")
+                        Text(sym)
                             .font(.title3.weight(.semibold))
                             .foregroundStyle(.secondary)
                         Text(formatMoney(totalSpent))
@@ -316,17 +326,17 @@ struct SpendView: View {
                 // 3-Column KPI Strip: Remaining Budget | Daily Avg | Income
                 HStack(spacing: 0) {
                     spendKPIColumn(
-                        label: isOverBudget ? "已超支" : "剩余预算",
+                        label: isOverBudget ? L10n.pick(zhHans: "已超支", zhHant: "已超支", en: "Over Budget", ja: "予算超過") : L10n.t("剩余预算"),
                         value: isOverBudget
-                            ? "¥\(Int(abs(remaining).rounded()).formatted())"
-                            : "¥\(Int(remaining.rounded()).formatted())",
+                            ? "\(sym)\(Int(abs(remaining).rounded()).formatted())"
+                            : "\(sym)\(Int(remaining.rounded()).formatted())",
                         valueColor: isOverBudget ? .red : .primary
                     )
 
                     Divider().frame(height: 28).padding(.horizontal, 8)
 
                     spendKPIColumn(
-                        label: "日均支出",
+                        label: L10n.t("日均支出"),
                         value: dailyAvgText,
                         valueColor: .primary
                     )
@@ -334,8 +344,8 @@ struct SpendView: View {
                     Divider().frame(height: 28).padding(.horizontal, 8)
 
                     spendKPIColumn(
-                        label: isCurrentMonth ? "本月收入" : "当月收入",
-                        value: "¥\(Int(totalIncome.rounded()).formatted())",
+                        label: L10n.t("本月收入"),
+                        value: "\(sym)\(Int(totalIncome.rounded()).formatted())",
                         valueColor: totalIncome > 0 ? NornirTheme.trainAccent : .secondary
                     )
                 }
@@ -366,7 +376,11 @@ struct SpendView: View {
 
                     HStack {
                         let usedPct = String(format: "%.1f%%", usedRatio * 100)
-                        Text(isOverBudget ? "已超预算（\(usedPct)）" : "预算已用 \(usedPct)")
+                        Text(
+                            isOverBudget
+                                ? L10n.pick(zhHans: "已超预算（\(usedPct)）", zhHant: "已超預算（\(usedPct)）", en: "Over (\(usedPct))", ja: "超過 (\(usedPct))")
+                                : L10n.pick(zhHans: "预算已用 \(usedPct)", zhHant: "預算已用 \(usedPct)", en: "Used \(usedPct)", ja: "使用率 \(usedPct)")
+                        )
                             .font(.caption)
                             .foregroundStyle(isOverBudget ? .red : (isAheadOfPace ? .orange : NornirTheme.secondaryLabel))
                             .monospacedDigit()
@@ -375,12 +389,22 @@ struct SpendView: View {
 
                         if isCurrentMonth {
                             if totalSpent > 0 && remaining > 0 {
-                                Text("剩余每天可用 ¥\(Int(dailySafeToSpend.rounded()).formatted())")
+                                Text(L10n.pick(
+                                    zhHans: "剩余每天可用 \(sym)\(Int(dailySafeToSpend.rounded()).formatted())",
+                                    zhHant: "剩餘每天可用 \(sym)\(Int(dailySafeToSpend.rounded()).formatted())",
+                                    en: "\(sym)\(Int(dailySafeToSpend.rounded()).formatted())/day left",
+                                    ja: "残り1日 \(sym)\(Int(dailySafeToSpend.rounded()).formatted())"
+                                ))
                                     .font(.caption)
                                     .foregroundStyle(NornirTheme.secondaryLabel)
                                     .monospacedDigit()
                             } else {
-                                Text("本月已过 \(String(format: "%.0f%%", timePaceRatio * 100))")
+                                Text(L10n.pick(
+                                    zhHans: "本月已过 \(String(format: "%.0f%%", timePaceRatio * 100))",
+                                    zhHant: "本月已過 \(String(format: "%.0f%%", timePaceRatio * 100))",
+                                    en: "\(String(format: "%.0f%%", timePaceRatio * 100)) of month",
+                                    ja: "今月 \(String(format: "%.0f%%", timePaceRatio * 100)) 経過"
+                                ))
                                     .font(.caption)
                                     .foregroundStyle(NornirTheme.secondaryLabel)
                                     .monospacedDigit()
@@ -610,7 +634,7 @@ struct SpendView: View {
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Text(selectedCategoryFilter?.title ?? "全部")
+                            Text(selectedCategoryFilter?.title ?? L10n.t("全部"))
                                 .font(.subheadline.weight(.medium))
                             Image(systemName: "chevron.down")
                                 .font(.caption2.weight(.semibold))
@@ -664,7 +688,7 @@ struct SpendView: View {
                                     .foregroundStyle(.secondary)
                                 Spacer()
                                 if group.daySpent > 0 {
-                                    Text("支出 ¥\(formatMoney(group.daySpent))")
+                                    Text("\(L10n.t("支出")) \(config.currencySymbol)\(formatMoney(group.daySpent))")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .monospacedDigit()
@@ -717,7 +741,7 @@ struct SpendView: View {
 
                 Spacer()
 
-                Text("\(item.isIncome ? "+" : "-")¥\(formatMoney(item.amount))")
+                Text("\(item.isIncome ? "+" : "-")\(config.currencySymbol)\(formatMoney(item.amount))")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(item.isIncome ? NornirTheme.trainAccent : .primary)
                     .monospacedDigit()
@@ -742,17 +766,41 @@ struct SpendView: View {
     // MARK: - Screenshot OCR Action
 
     private func parseScreenshotData(_ data: Data) async {
-        statusBanner = SpendStatusBannerData(tone: .loading, message: "正在本地离线 OCR 识别支付截图…")
-        guard let text = try? await ExpenseParserService.recognizeText(from: data),
-              let parsed = await ExpenseParserService.parseIntelligently(rawText: text, hintSource: nil) else {
-            statusBanner = SpendStatusBannerData(tone: .error, message: "未在图片中识别到有效金额，请换一张完整支付截图。")
+        let snap = AIConfigStore.loadSnapshotFromStorage()
+        let hasConsent = AIConfigStore.hasStoredConsent(for: .expenseText, snapshot: snap)
+            || AIConfigStore.hasStoredConsent(for: .mealPhoto, snapshot: snap)
+        let useAI = snap.isConfigured && hasConsent
+        statusBanner = SpendStatusBannerData(
+            tone: .loading,
+            message: useAI
+                ? L10n.pick(zhHans: "正在使用 OCR + AI 精准识别支付截图…", zhHant: "正在使用 OCR + AI 精準辨識支付截圖…", en: "Analyzing screenshot with OCR + AI…", ja: "OCR + AI でスクショを解析中…")
+                : L10n.pick(zhHans: "正在本地离线 OCR 识别支付截图…", zhHant: "正在本機離線 OCR 辨識支付截圖…", en: "Scanning screenshot offline…", ja: "オフライン OCR で解析中…")
+        )
+        let text = (try? await ExpenseParserService.recognizeText(from: data)) ?? ""
+        guard let parsed = await ExpenseParserService.parsePaymentScreenshot(
+            imageData: data,
+            ocrText: text,
+            allowRemoteAI: true
+        ) else {
+            statusBanner = SpendStatusBannerData(
+                tone: .error,
+                message: L10n.pick(zhHans: "未在图片中识别到有效金额，请换一张完整支付截图。", zhHant: "未在圖片中辨識到有效金額，請換一張完整支付截圖。", en: "No valid amount found. Try a full payment screenshot.", ja: "金額を読み取れませんでした。決済画面全体が写った画像をお試しください。")
+            )
             return
         }
         let (record, isDup) = ExpenseParserService.saveParsedExpense(parsed, in: modelContext)
         hapticSuccessCount += 1
+        let sym = config.currencySymbol
+        let signedAmt = "\(record.isIncome ? "+" : "-")\(sym)\(formatMoney(record.amount))"
         statusBanner = isDup
-            ? SpendStatusBannerData(tone: .warning, message: "检测到 5 分钟内重复交易，已跳过：\(record.merchant)")
-            : SpendStatusBannerData(tone: .success, message: "截屏识别成功：\(record.merchant) ¥\(formatMoney(record.amount))（\(record.category.title)）")
+            ? SpendStatusBannerData(
+                tone: .warning,
+                message: L10n.pick(zhHans: "检测到 5 分钟内重复交易，已跳过：\(record.merchant)", zhHant: "偵測到 5 分鐘內重複交易，已略過：\(record.merchant)", en: "Duplicate skipped: \(record.merchant)", ja: "重複のためスキップ: \(record.merchant)")
+            )
+            : SpendStatusBannerData(
+                tone: .success,
+                message: L10n.pick(zhHans: "截屏识别成功：\(record.merchant) \(signedAmt)（\(record.category.title)）", zhHant: "截圖辨識成功：\(record.merchant) \(signedAmt)（\(record.category.title)）", en: "Logged: \(record.merchant) \(signedAmt) (\(record.category.title))", ja: "記録完了: \(record.merchant) \(signedAmt)（\(record.category.title)）")
+            )
     }
 
     private func shiftMonth(by offset: Int) {

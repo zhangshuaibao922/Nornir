@@ -124,20 +124,26 @@ fun AutomationGuideSheet(onDismiss: () -> Unit) {
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            testFeedback = "正在离线 OCR 识别截屏…"
+            val useAI = config.aiSnapshot.isConfigured &&
+                (config.hasAcceptedConsent(com.nornir.app.data.local.AIConsentPurpose.EXPENSE_TEXT) ||
+                    config.hasAcceptedConsent(com.nornir.app.data.local.AIConsentPurpose.MEAL_PHOTO))
+            testFeedback = if (useAI) "正在使用 OCR + AI 精准识别截屏…" else "正在离线 OCR 识别截屏…"
             val text = runCatching { LocalOcrService.recognizeText(context, uri) }.getOrDefault("")
-            val parsed = if (text.isNotBlank()) {
-                ExpenseParser.parseIntelligently(
-                    rawText = text,
-                    aiConfig = config.aiSnapshot,
-                    allowRemoteAIFallback = config.hasAcceptedConsent(com.nornir.app.data.local.AIConsentPurpose.EXPENSE_TEXT)
-                )
+            val imageBytes = if (useAI) {
+                runCatching { com.nornir.app.domain.AIVisionClient.compressPhotoFromUri(context, uri, maxDimension = 1280, quality = 78) }.getOrNull()
             } else null
+            val parsed = ExpenseParser.parsePaymentScreenshot(
+                imageBytes = imageBytes,
+                ocrText = text,
+                aiConfig = config.aiSnapshot,
+                allowRemoteAI = useAI
+            )
             testFeedback = if (parsed != null) {
                 val outcome = ExpenseParser.saveParsedExpense(parsed, app.database.expenseDao(), skipDuplicateCheck = true)
-                "截屏试跑成功并入账：${outcome.record.merchant} ¥${formatMoney(outcome.record.amount)} · ${outcome.record.category.title}"
+                val sign = if (outcome.record.isIncome) "+" else "-"
+                "截屏试跑成功并入账：${outcome.record.merchant} ${sign}¥${formatMoney(outcome.record.amount)} · ${outcome.record.category.title}"
             } else {
-                "未从该截屏识别出有效支出金额，请换一张完整付款截图试试。"
+                "未从该截屏识别出有效交易金额，请换一张完整付款截图试试。"
             }
         }
     }
@@ -198,14 +204,14 @@ fun AutomationGuideSheet(onDismiss: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = NornirColors.TrainAccent)
                         Text(
-                            "方案 1（主力全自动）：支付通知监听记账",
+                            "方案 1（主力全自动）：银行短信通知记账",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "无需配置快捷指令，也无需高危短信/无障碍权限。授权后自动在本地解析微信支付、支付宝、Google 钱包、云闪付及银行扣款通知；自动跳过余额、入账、退款和验证码，并弹出带「撤销这笔记录」的确认通知。",
+                        "仅在本地解析系统短信中的银行扣款（支出 -）与加款/入账/退款（收入 +）；彻底屏蔽微信等聊天通知，严格过滤私人短信、验证码、信用卡还款、提额、账单提醒与营销广告，并弹出带「撤销这笔记录」的确认通知。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -295,7 +301,7 @@ fun AutomationGuideSheet(onDismiss: () -> Unit) {
 
                 // Monitored app allowlist
                 NornirCard {
-                    Text("监听应用白名单（按需勾选）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("监听来源（默认仅系统短信，绝不监听微信聊天）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
                     ConfigStore.MONITORED_APP_CATALOG.forEach { (pkg, label) ->
                         val checked = pkg in config.monitoredPackages
@@ -323,12 +329,13 @@ fun AutomationGuideSheet(onDismiss: () -> Unit) {
                 NornirCard {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Rounded.Share, contentDescription = null, tint = NornirColors.SpendAccent)
-                        Text("方案 2：分享截屏 / 下拉快捷磁贴 1 秒记账", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text("方案 2（微信 / 支付宝推荐）：截屏 1 秒记账（OCR + AI）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "• 微信/支付宝付款成功页截屏后，点系统「分享 → Nornir」即可用本地离线 ML Kit OCR 自动提取商户与金额入账。\n" +
-                            "• 也可在系统下拉控制中心添加「截屏记账」快捷磁贴，或长按 Nornir 桌面图标直达记账。",
+                        "• 微信/支付宝付完款截屏后，点系统截屏浮窗「分享 → Nornir」，即可精准提取商户、金额与支出/退款方向。\n" +
+                            "• 也可在系统下拉控制中心添加「截屏记账」快捷磁贴：点一下直达系统选图器，首张即为刚截好的图（100% 符合 Google Play 零敏感权限规范）。\n" +
+                            "• 已配置 AI Key 并授权后优先走「截屏视觉 + OCR」双重识别，未配置或离线时自动回退本地离线 OCR。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -369,7 +376,7 @@ fun AutomationGuideSheet(onDismiss: () -> Unit) {
                             scope.launch {
                                 val isBank = ExpenseParser.detectSource(sampleText) == PaymentSource.BANK_SMS
                                 val parsed = if (isBank) {
-                                    ExpenseParser.parseBankDebitSMS(sampleText, config.aiSnapshot)
+                                    ExpenseParser.parseBankTransactionSMS(sampleText)
                                 } else {
                                     ExpenseParser.parseIntelligently(sampleText, aiConfig = config.aiSnapshot)
                                 }
@@ -380,17 +387,19 @@ fun AutomationGuideSheet(onDismiss: () -> Unit) {
                                             app.database.expenseDao(),
                                             skipDuplicateCheck = true
                                         )
+                                        val sign = if (outcome.record.isIncome) "+" else "-"
                                         app.autoExpenseNotifier.notifyAutoLoggedExpense(
                                             expenseId = outcome.record.id,
                                             merchant = outcome.record.merchant,
                                             amount = outcome.record.amount,
+                                            isIncome = outcome.record.isIncome,
                                             category = outcome.record.category,
                                             isDuplicate = false
                                         )
-                                        "已成功入账：${outcome.record.merchant} ¥${formatMoney(outcome.record.amount)} · ${outcome.record.category.title}"
+                                        "已成功入账：${outcome.record.merchant} ${sign}¥${formatMoney(outcome.record.amount)} · ${outcome.record.category.title}"
                                     }
-                                    isBank -> "检测到入账、余额增加、退款或非扣款短信，已按规则自动忽略。"
-                                    else -> "未识别出金额，请换一段包含数字金额的文本试试。"
+                                    isBank -> "检测到非动账短信（如验证码、还款提醒、账单通知、提额或营销广告），已严格过滤忽略。"
+                                    else -> "未识别出有效交易金额，请换一段包含金额的文本试试。"
                                 }
                             }
                         },
@@ -427,9 +436,9 @@ fun AutomationGuideSheet(onDismiss: () -> Unit) {
             title = { Text("通知使用权隐私说明") },
             text = {
                 Text(
-                    "为实现免手动自动记账，Nornir 需要读取你主动勾选的支付/银行应用通知中的消费金额与商户名称。\n\n" +
+                    "为实现免手动自动记账，Nornir 需要读取系统短信中来自银行的动账通知（扣款与加款）。\n\n" +
                         "• 全部解析严格在你的设备本地离线完成；\n" +
-                        "• 仅提取支出/扣款，自动忽略聊天消息、验证码与入账；\n" +
+                        "• 彻底不监听微信等聊天软件，仅识别具备银行与卡号结构的扣款/加款短信，严格过滤私人短信、验证码、还款提醒与广告；\n" +
                         "• 不会将任何通知内容上传至任何服务器，你可随时在系统设置中关闭。"
                 )
             },
@@ -669,8 +678,17 @@ fun EditExpenseSheet(
     val scrollBlocker = rememberSheetBodyScrollBlocker()
 
     var amountText by remember(expense.id) { mutableStateOf(formatMoney(expense.amount)) }
+    var isIncome by remember(expense.id) { mutableStateOf(expense.isIncome) }
     var merchant by remember(expense.id) { mutableStateOf(expense.merchant) }
-    var category by remember(expense.id) { mutableStateOf(expense.category) }
+    var category by remember(expense.id) {
+        mutableStateOf(
+            if (!expense.isIncome && expense.category == ExpenseCategory.INCOME) {
+                ExpenseParser.inferCategory(expense.merchant, expense.note)
+            } else {
+                expense.category
+            }
+        )
+    }
     var note by remember(expense.id) { mutableStateOf(expense.note) }
     var occurredAtMillis by remember(expense.id) { mutableStateOf(expense.occurredAt) }
     var rememberMerchantRule by remember { mutableStateOf(true) }
@@ -700,10 +718,18 @@ fun EditExpenseSheet(
                 )
                 TextButton(onClick = {
                     val updatedAmount = amountText.toDoubleOrNull()?.takeIf { it > 0.0 } ?: expense.amount
+                    val resolvedCategory = if (isIncome) {
+                        ExpenseCategory.INCOME
+                    } else if (category == ExpenseCategory.INCOME) {
+                        ExpenseParser.inferCategory(merchant.trim().ifEmpty { expense.merchant }, note.trim())
+                    } else {
+                        category
+                    }
                     val updated = expense.copy(
                         amount = updatedAmount,
+                        isIncome = isIncome,
                         merchant = merchant.trim().ifEmpty { expense.merchant },
-                        categoryRaw = if (expense.isIncome) ExpenseCategory.INCOME.rawValue else category.rawValue,
+                        categoryRaw = resolvedCategory.rawValue,
                         note = note.trim(),
                         occurredAt = occurredAtMillis,
                         dayKey = DayKeyFormatter.dayKey(occurredAtMillis)
@@ -734,6 +760,29 @@ fun EditExpenseSheet(
             ) {
 
             NornirCard {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        selected = !isIncome,
+                        onClick = {
+                            isIncome = false
+                            if (category == ExpenseCategory.INCOME) {
+                                category = ExpenseParser.inferCategory(merchant, note)
+                            }
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(0, 2),
+                        label = { Text("支出") }
+                    )
+                    SegmentedButton(
+                        selected = isIncome,
+                        onClick = {
+                            isIncome = true
+                            category = ExpenseCategory.INCOME
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(1, 2),
+                        label = { Text("收入") }
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it },
@@ -750,7 +799,7 @@ fun EditExpenseSheet(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (!expense.isIncome) {
+                if (!isIncome) {
                     Spacer(Modifier.height(10.dp))
                     Text("分类", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(6.dp))

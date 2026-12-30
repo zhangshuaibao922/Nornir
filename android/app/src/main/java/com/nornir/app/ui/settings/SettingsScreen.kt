@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
@@ -136,9 +137,13 @@ import com.nornir.app.data.prefs.NornirConfig
 import com.nornir.app.data.prefs.SettingsDestination
 import com.nornir.app.domain.AICapabilityTestResult
 import com.nornir.app.domain.AIVisionClient
+import com.nornir.app.domain.AppCurrency
+import com.nornir.app.domain.AppLanguage
 import com.nornir.app.domain.AssistantConversationStore
 import com.nornir.app.domain.DayKeyFormatter
 import com.nornir.app.domain.ExpenseParser
+import com.nornir.app.domain.L10n
+import com.nornir.app.domain.tr
 import com.nornir.app.system.NornirLogCategory
 import com.nornir.app.system.NornirLogLevel
 import com.nornir.app.system.NornirLogStore
@@ -240,15 +245,16 @@ fun SettingsSheet(
     }
 
     val headerTitle = when (currentDestination) {
-        null -> "设置"
-        SettingsDestination.AI_CONFIG -> "AI 服务配置"
-        SettingsDestination.AI_PERMISSIONS -> "数据访问权限"
-        SettingsDestination.NAVIGATION -> "启动页面与底部导航"
-        SettingsDestination.TRAIN_PREFS -> "训练偏好"
-        SettingsDestination.MEALS_GOAL -> "饮食目标"
-        SettingsDestination.SPEND_BUDGET -> "账单与预算"
-        SettingsDestination.DATA_BACKUP -> "数据存储与备份"
-        SettingsDestination.DIAGNOSTICS -> "诊断日志"
+        null -> tr("设置")
+        SettingsDestination.AI_CONFIG -> tr("AI 服务配置")
+        SettingsDestination.AI_PERMISSIONS -> tr("数据访问权限")
+        SettingsDestination.LANGUAGE -> tr("语言")
+        SettingsDestination.NAVIGATION -> tr("启动页面与底部导航")
+        SettingsDestination.TRAIN_PREFS -> tr("训练偏好")
+        SettingsDestination.MEALS_GOAL -> tr("饮食目标")
+        SettingsDestination.SPEND_BUDGET -> tr("账单与预算")
+        SettingsDestination.DATA_BACKUP -> tr("数据存储与隐私")
+        SettingsDestination.DIAGNOSTICS -> tr("诊断日志与分享")
     }
 
     NornirModalSheet(
@@ -285,7 +291,7 @@ fun SettingsSheet(
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = onDismiss) {
-                    Text("完成", fontWeight = FontWeight.SemiBold)
+                    Text(tr("完成"), fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -361,6 +367,7 @@ fun SettingsSheet(
                     )
                     SettingsDestination.AI_CONFIG -> AIConfigSubpage(config = config)
                     SettingsDestination.AI_PERMISSIONS -> AIPermissionsSubpage(config = config)
+                    SettingsDestination.LANGUAGE -> LanguageSubpage(config = config)
                     SettingsDestination.NAVIGATION -> NavigationCustomizationSubpage(config = config)
                     SettingsDestination.TRAIN_PREFS -> TrainPrefsSubpage(config = config)
                     SettingsDestination.MEALS_GOAL -> MealsGoalSubpage(config = config)
@@ -428,11 +435,11 @@ private fun SettingsHomeContent(
     ) {
         // 1. AI & Intelligent Recognition
         item(key = "sec_ai") {
-            SettingsSectionGroup(title = "AI 与智能识别") {
+            SettingsSectionGroup(title = tr("AI 与智能识别")) {
                 SettingsNavRow(
                     icon = Icons.Rounded.AutoAwesome,
                     badgeColor = NornirColors.Purple,
-                    title = "AI 服务配置",
+                    title = tr("AI 服务配置"),
                     summary = aiSummary,
                     onClick = { onNavigate(SettingsDestination.AI_CONFIG) }
                 )
@@ -440,8 +447,8 @@ private fun SettingsHomeContent(
                 SettingsNavRow(
                     icon = Icons.Rounded.Shield,
                     badgeColor = NornirColors.Indigo,
-                    title = "数据访问权限",
-                    summary = "$allowedCount 个模块",
+                    title = tr("数据访问权限"),
+                    summary = "$allowedCount",
                     onClick = { onNavigate(SettingsDestination.AI_PERMISSIONS) }
                 )
             }
@@ -449,11 +456,19 @@ private fun SettingsHomeContent(
 
         // 2. Appearance & Navigation
         item(key = "sec_nav") {
-            SettingsSectionGroup(title = "外观与导航") {
+            SettingsSectionGroup(title = tr("外观与导航")) {
+                SettingsNavRow(
+                    icon = Icons.Rounded.Language,
+                    badgeColor = NornirColors.Teal,
+                    title = tr("语言"),
+                    summary = config.appLanguage.pickerLabel,
+                    onClick = { onNavigate(SettingsDestination.LANGUAGE) }
+                )
+                SettingsRowDivider()
                 SettingsNavRow(
                     icon = Icons.Rounded.SpaceDashboard,
                     badgeColor = NornirColors.Sky,
-                    title = "启动页面与底部导航",
+                    title = tr("启动页面与底部导航"),
                     summary = config.navigationPrefs.launchPreference.summaryLabel,
                     onClick = { onNavigate(SettingsDestination.NAVIGATION) }
                 )
@@ -462,19 +477,19 @@ private fun SettingsHomeContent(
 
         // 3. Personal Preferences
         item(key = "sec_prefs") {
-            SettingsSectionGroup(title = "个人偏好") {
+            SettingsSectionGroup(title = tr("个人偏好")) {
                 SettingsNavRow(
                     icon = Icons.Rounded.FitnessCenter,
                     badgeColor = NornirColors.TrainAccent,
-                    title = "训练偏好",
-                    summary = "${config.defaultRestSeconds} 秒 · ${config.defaultWeightUnit}",
+                    title = tr("训练偏好"),
+                    summary = "${config.defaultRestSeconds}s · ${config.defaultWeightUnit}",
                     onClick = { onNavigate(SettingsDestination.TRAIN_PREFS) }
                 )
                 SettingsRowDivider()
                 SettingsNavRow(
                     icon = Icons.Rounded.AccessibilityNew,
                     badgeColor = NornirColors.Teal,
-                    title = "身体档案与目标",
+                    title = tr("身体档案与目标"),
                     summary = bodySummary,
                     onClick = onOpenBodyProfile
                 )
@@ -482,7 +497,7 @@ private fun SettingsHomeContent(
                 SettingsNavRow(
                     icon = Icons.Rounded.Restaurant,
                     badgeColor = NornirColors.MealsAccent,
-                    title = "饮食目标",
+                    title = tr("饮食目标"),
                     summary = "${NumberFormat.getIntegerInstance(Locale.US).format(config.dailyCalorieGoal)} kcal",
                     onClick = { onNavigate(SettingsDestination.MEALS_GOAL) }
                 )
@@ -490,16 +505,16 @@ private fun SettingsHomeContent(
                 SettingsNavRow(
                     icon = Icons.Rounded.CreditCard,
                     badgeColor = NornirColors.SpendAccent,
-                    title = "账单与预算",
-                    summary = "¥${NumberFormat.getIntegerInstance(Locale.US).format(config.monthlyBudget.toInt())}",
+                    title = tr("账单与预算"),
+                    summary = "${config.currencySymbol}${NumberFormat.getIntegerInstance(Locale.US).format(config.monthlyBudget.toInt())}",
                     onClick = { onNavigate(SettingsDestination.SPEND_BUDGET) }
                 )
                 SettingsRowDivider()
                 SettingsNavRow(
                     icon = Icons.Rounded.Bolt,
                     badgeColor = NornirColors.Amber,
-                    title = "自动记账",
-                    summary = if (notificationListenerActive) "监听中" else "去配置",
+                    title = tr("自动记账"),
+                    summary = if (notificationListenerActive) tr("监听中") else tr("去配置"),
                     summaryColor = if (notificationListenerActive) NornirColors.TrainAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = onOpenAutoBookkeeping
                 )
@@ -1367,6 +1382,92 @@ private fun MealsGoalSubpage(config: NornirConfig) {
                 onIncrease = { scope.launch { app.configStore.setDailyProteinGoal(config.dailyProteinGoal + 10) } }
             )
         }
+
+        NornirCard {
+            Text("训练与饮食联动", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("运动消耗计入饮食预算", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "开启后，当日训练消耗的热量（有氧与力量估算）会自动折算进饮食可摄入额度，并在饮食页同步显示运动消耗与净摄入热量。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = config.includeWorkoutCaloriesInBudget,
+                    onCheckedChange = { enabled ->
+                        scope.launch { app.configStore.setIncludeWorkoutCaloriesInBudget(enabled) }
+                    }
+                )
+            }
+        }
+    }
+}
+
+// MARK: - 2.5 Language Settings Sub-page (zh-Hans / zh-Hant / English / 日本語)
+
+@Composable
+private fun LanguageSubpage(config: NornirConfig) {
+    val context = LocalContext.current
+    val app = remember(context) { NornirApplication.from(context) }
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        NornirCard {
+            Text(tr("应用语言"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            AppLanguage.entries.forEachIndexed { idx, lang ->
+                val selected = config.appLanguage == lang
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            scope.launch { app.configStore.setAppLanguage(lang, context) }
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        .padding(vertical = 12.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = lang.pickerLabel,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (selected) {
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = NornirColors.TrainAccent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                if (idx < AppLanguage.entries.lastIndex) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                tr("切换语言后立即生效，器械名称、界面与 AI 回复语言将自动同步。"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -1415,7 +1516,40 @@ private fun SpendBudgetSubpage(config: NornirConfig) {
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         NornirCard {
-            Text("月度预算", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(tr("货币单位"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AppCurrency.entries.forEach { curr ->
+                    val selected = config.appCurrency == curr
+                    Surface(
+                        shape = CircleShape,
+                        color = if (selected) NornirColors.SpendFilledAccent else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable {
+                                scope.launch { app.configStore.setAppCurrency(curr) }
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                    ) {
+                        Text(
+                            text = curr.displayName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        NornirCard {
+            Text(tr("月度预算"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = budgetInput,
@@ -1425,14 +1559,14 @@ private fun SpendBudgetSubpage(config: NornirConfig) {
                         if (v >= 100.0) scope.launch { app.configStore.setMonthlyBudget(v) }
                     }
                 },
-                label = { Text("每月预算 (¥)") },
+                label = { Text("${tr("月度预算")} (${config.currencySymbol})") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "用于账单首页月度总览的预算进度条提醒。",
+                tr("用于账单首页月度总览的预算进度条提醒。"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

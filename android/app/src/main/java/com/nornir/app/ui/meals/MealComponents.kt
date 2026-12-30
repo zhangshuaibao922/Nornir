@@ -107,6 +107,7 @@ import com.nornir.app.domain.BarcodeFoodLookup
 import com.nornir.app.domain.BarcodeLookupOutcome
 import com.nornir.app.domain.BarcodeLookupSource
 import com.nornir.app.domain.DayKeyFormatter
+import com.nornir.app.system.LocalOcrService
 import com.nornir.app.ui.theme.NornirCard
 import com.nornir.app.ui.theme.NornirColors
 import com.nornir.app.ui.theme.NornirIcons
@@ -136,6 +137,7 @@ fun MealDetailSheet(
     val haptic = LocalHapticFeedback.current
     val scrollBlocker = rememberSheetBodyScrollBlocker()
 
+    val config by app.configStore.configFlow.collectAsState()
     var title by remember(meal.id) { mutableStateOf(meal.title) }
     var mealType by remember(meal.id) { mutableStateOf(meal.mealType) }
     var portionMultiplier by remember(meal.id, meal.portionMultiplier) { mutableDoubleStateOf(meal.portionMultiplier) }
@@ -144,6 +146,7 @@ fun MealDetailSheet(
     var baseCarbsText by remember(meal.id, meal.baseCarbs) { mutableStateOf(formatCleanNutrition(meal.baseCarbs)) }
     var baseFatText by remember(meal.id, meal.baseFat) { mutableStateOf(formatCleanNutrition(meal.baseFat)) }
     var showManualNutritionEditor by remember(meal.id) { mutableStateOf(false) }
+    var showLabelCalibrationCamera by remember(meal.id) { mutableStateOf(false) }
     var extraHint by remember { mutableStateOf("") }
     var isReanalyzing by remember { mutableStateOf(false) }
     var reanalyzeError by remember { mutableStateOf<String?>(null) }
@@ -245,7 +248,11 @@ fun MealDetailSheet(
                                             isReanalyzing = true
                                             reanalyzeError = null
                                             runCatching {
-                                                AIVisionClient.analyzeMealPhoto(retryFile.readBytes(), extraHint, snapshot)
+                                                AIVisionClient.analyzeMealPhoto(
+                                                    imageBytes = retryFile.readBytes(),
+                                                    extraHint = extraHint,
+                                                    config = snapshot
+                                                )
                                             }.onSuccess { result ->
                                                 val updated = meal.copy(
                                                     title = result.title,
@@ -445,6 +452,33 @@ fun MealDetailSheet(
                         }
                     }
 
+                    if (meal.confidenceNote.isNotBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Info,
+                                    contentDescription = null,
+                                    tint = NornirColors.MealsAccent,
+                                    modifier = Modifier.size(14.dp).padding(top = 2.dp)
+                                )
+                                Text(
+                                    "估算依据：${meal.confidenceNote}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
                     if (meal.aiSummary.isNotBlank()) {
                         Spacer(Modifier.height(10.dp))
                         Text(
@@ -573,85 +607,144 @@ fun MealDetailSheet(
                     }
                 }
 
-                // AI re-estimate with user hint
-                if (photoFile != null) {
+                // AI re-estimate with user hint or nutrition-label calibration
+                if (photoFile != null || config.aiSnapshot.isConfigured) {
                     NornirCard {
                         Text(
-                            "觉得估得不准？补充一句让 AI 重算",
+                            "觉得估得不准？精准校准热量",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = extraHint,
-                                onValueChange = { extraHint = it },
-                                placeholder = { Text("如：米饭只吃了一半，鸡腿去皮了") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Button(
-                                enabled = !isReanalyzing,
-                                colors = ButtonDefaults.buttonColors(containerColor = NornirColors.MealsAccent),
-                                onClick = {
-                                    scope.launch {
-                                        val cfg = app.configStore.currentConfig().aiSnapshot
-                                        if (!cfg.isConfigured) {
-                                            reanalyzeError = "请先在「设置 → AI 模型」中填写 API Key。"
-                                            return@launch
-                                        }
-                                        isReanalyzing = true
-                                        reanalyzeError = null
-                                        try {
-                                            val result = AIVisionClient.analyzeMealPhoto(
-                                                imageBytes = photoFile.readBytes(),
-                                                extraHint = extraHint,
-                                                config = cfg
-                                            )
-                                            val updated = meal.withItems(result.items).copy(
-                                                title = result.title,
-                                                baseCalories = result.totalCalories,
-                                                baseProtein = result.totalProtein,
-                                                baseCarbs = result.totalCarbs,
-                                                baseFat = result.totalFat,
-                                                portionMultiplier = 1.0,
-                                                aiSummary = result.summary,
-                                                confidenceNote = result.confidenceNote,
-                                                statusRaw = MealAnalysisStatus.COMPLETED.rawValue
-                                            )
-                                            app.database.mealDao().upsertMeal(updated)
-                                            title = result.title
-                                            portionMultiplier = 1.0
-                                            baseCaloriesText = formatCleanNutrition(result.totalCalories)
-                                            baseProteinText = formatCleanNutrition(result.totalProtein)
-                                            baseCarbsText = formatCleanNutrition(result.totalCarbs)
-                                            baseFatText = formatCleanNutrition(result.totalFat)
-                                            extraHint = ""
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        } catch (e: Exception) {
-                                            reanalyzeError = e.message ?: "重算失败"
-                                        } finally {
-                                            isReanalyzing = false
+                        if (photoFile != null) {
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = extraHint,
+                                    onValueChange = { extraHint = it },
+                                    placeholder = { Text("补充克重/吃法，如：单个只有60g") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(
+                                    enabled = !isReanalyzing,
+                                    colors = ButtonDefaults.buttonColors(containerColor = NornirColors.MealsAccent),
+                                    onClick = {
+                                        scope.launch {
+                                            val cfg = app.configStore.currentConfig().aiSnapshot
+                                            if (!cfg.isConfigured) {
+                                                reanalyzeError = "请先在「设置 → AI 模型」中填写 API Key。"
+                                                return@launch
+                                            }
+                                            isReanalyzing = true
+                                            reanalyzeError = null
+                                            try {
+                                                val result = AIVisionClient.analyzeMealPhoto(
+                                                    imageBytes = photoFile.readBytes(),
+                                                    extraHint = extraHint,
+                                                    config = cfg
+                                                )
+                                                val updated = meal.withItems(result.items).copy(
+                                                    title = result.title,
+                                                    baseCalories = result.totalCalories,
+                                                    baseProtein = result.totalProtein,
+                                                    baseCarbs = result.totalCarbs,
+                                                    baseFat = result.totalFat,
+                                                    portionMultiplier = 1.0,
+                                                    aiSummary = result.summary,
+                                                    confidenceNote = result.confidenceNote,
+                                                    statusRaw = MealAnalysisStatus.COMPLETED.rawValue
+                                                )
+                                                app.database.mealDao().upsertMeal(updated)
+                                                title = result.title
+                                                portionMultiplier = 1.0
+                                                baseCaloriesText = formatCleanNutrition(result.totalCalories)
+                                                baseProteinText = formatCleanNutrition(result.totalProtein)
+                                                baseCarbsText = formatCleanNutrition(result.totalCarbs)
+                                                baseFatText = formatCleanNutrition(result.totalFat)
+                                                extraHint = ""
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            } catch (e: Exception) {
+                                                reanalyzeError = e.message ?: "重算失败"
+                                            } finally {
+                                                isReanalyzing = false
+                                            }
                                         }
                                     }
-                                }
-                            ) {
-                                if (isReanalyzing) {
-                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
-                                } else {
-                                    Text("重算")
+                                ) {
+                                    if (isReanalyzing) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                                    } else {
+                                        Text("重算")
+                                    }
                                 }
                             }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            enabled = !isReanalyzing,
+                            onClick = { showLabelCalibrationCamera = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.DocumentScanner, contentDescription = null, tint = NornirColors.MealsAccent, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("拍包装「营养成分表」精准校准", color = NornirColors.MealsAccent)
                         }
                         if (reanalyzeError != null) {
                             Spacer(Modifier.height(6.dp))
                             Text(reanalyzeError.orEmpty(), style = MaterialTheme.typography.labelSmall, color = NornirColors.Coral)
                         }
                     }
+                }
+
+                if (showLabelCalibrationCamera) {
+                    MealCameraDialog(
+                        onCaptured = { uri ->
+                            showLabelCalibrationCamera = false
+                            scope.launch {
+                                val cfg = app.configStore.currentConfig().aiSnapshot
+                                if (!cfg.isConfigured) {
+                                    reanalyzeError = "请先在「设置 → AI 模型」中填写 API Key。"
+                                    return@launch
+                                }
+                                isReanalyzing = true
+                                reanalyzeError = null
+                                runCatching {
+                                    val bytes = AIVisionClient.compressPhotoForVision(context, uri)
+                                    val ocr = runCatching { LocalOcrService.recognizeText(context, uri) }.getOrDefault("")
+                                    AIVisionClient.analyzeNutritionLabelPhoto(bytes, meal.barcode, ocr, cfg)
+                                }.onSuccess { result ->
+                                    val resolvedTitle = if (title.isBlank() || title.contains("失败")) result.title else title
+                                    val updated = meal.withItems(result.items).copy(
+                                        title = resolvedTitle,
+                                        baseCalories = result.totalCalories,
+                                        baseProtein = result.totalProtein,
+                                        baseCarbs = result.totalCarbs,
+                                        baseFat = result.totalFat,
+                                        portionMultiplier = 1.0,
+                                        aiSummary = result.summary,
+                                        confidenceNote = result.confidenceNote.ifBlank { "已按包装营养成分表校准" },
+                                        statusRaw = MealAnalysisStatus.COMPLETED.rawValue
+                                    )
+                                    app.database.mealDao().upsertMeal(updated)
+                                    title = resolvedTitle
+                                    portionMultiplier = 1.0
+                                    baseCaloriesText = formatCleanNutrition(result.totalCalories)
+                                    baseProteinText = formatCleanNutrition(result.totalProtein)
+                                    baseCarbsText = formatCleanNutrition(result.totalCarbs)
+                                    baseFatText = formatCleanNutrition(result.totalFat)
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }.onFailure { err ->
+                                    reanalyzeError = err.message ?: "营养表校准失败"
+                                }
+                                isReanalyzing = false
+                            }
+                        },
+                        onDismiss = { showLabelCalibrationCamera = false }
+                    )
                 }
 
                 // Health Connect sync + Delete
@@ -791,8 +884,14 @@ fun ManualMealSheet(
             isAnalyzingLabel = true
             labelError = null
             runCatching {
-                val bytes = AIVisionClient.compressPhotoFromUri(context, uri)
-                AIVisionClient.analyzeNutritionLabelPhoto(bytes, barcode, snapshot)
+                val bytes = AIVisionClient.compressPhotoForVision(context, uri)
+                val ocr = runCatching { LocalOcrService.recognizeText(context, uri) }.getOrDefault("")
+                AIVisionClient.analyzeNutritionLabelPhoto(
+                    imageBytes = bytes,
+                    barcode = barcode,
+                    ocrText = ocr,
+                    config = snapshot
+                )
             }.onSuccess { result ->
                 if (title.isBlank() || title.startsWith("包装食品 (")) {
                     title = result.title

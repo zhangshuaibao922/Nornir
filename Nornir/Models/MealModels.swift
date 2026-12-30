@@ -11,10 +11,10 @@ enum MealType: String, CaseIterable, Codable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .breakfast: return "早餐"
-        case .lunch: return "午餐"
-        case .dinner: return "晚餐"
-        case .snack: return "加餐"
+        case .breakfast: return L10n.t("早餐")
+        case .lunch: return L10n.t("午餐")
+        case .dinner: return L10n.t("晚餐")
+        case .snack: return L10n.t("加餐")
         }
     }
 

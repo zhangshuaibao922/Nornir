@@ -13,9 +13,9 @@ enum NornirTab: String, CaseIterable, Identifiable, Hashable, Codable, Sendable 
 
     var title: String {
         switch self {
-        case .train: return "训练"
-        case .meals: return "饮食"
-        case .spend: return "账单"
+        case .train: return L10n.t("训练")
+        case .meals: return L10n.t("饮食")
+        case .spend: return L10n.t("账单")
         }
     }
 
@@ -79,21 +79,21 @@ enum LaunchTabPreference: String, CaseIterable, Identifiable, Hashable, Codable,
 
     var title: String {
         switch self {
-        case .first: return "跟随底部首位"
-        case .last: return "记住上次选择"
-        case .train: return "训练"
-        case .meals: return "饮食"
-        case .spend: return "账单"
+        case .first: return L10n.t("跟随底部首位")
+        case .last: return L10n.t("记住上次选择")
+        case .train: return L10n.t("训练")
+        case .meals: return L10n.t("饮食")
+        case .spend: return L10n.t("账单")
         }
     }
 
     var summaryLabel: String {
         switch self {
-        case .first: return "跟随首位"
-        case .last: return "记住上次"
-        case .train: return "训练"
-        case .meals: return "饮食"
-        case .spend: return "账单"
+        case .first: return L10n.t("跟随底部首位")
+        case .last: return L10n.t("记住上次选择")
+        case .train: return L10n.t("训练")
+        case .meals: return L10n.t("饮食")
+        case .spend: return L10n.t("账单")
         }
     }
 
@@ -117,6 +117,7 @@ enum LaunchTabPreference: String, CaseIterable, Identifiable, Hashable, Codable,
 enum SettingsDestination: Hashable, Identifiable, Sendable {
     case aiConfig
     case aiPermissions
+    case language
     case navigation
     case trainPreferences
     case mealsGoal
@@ -284,6 +285,7 @@ final class AIConfigStore {
         static let allowSpend = "nornir.ai.scope.spend"
         static let dailyCalories = "nornir.goal.dailyCalories"
         static let dailyProtein = "nornir.goal.dailyProtein"
+        static let includeWorkoutCalories = "nornir.goal.includeWorkoutCalories"
         static let monthlyBudget = "nornir.goal.monthlyBudget"
         static let syncCalendar = "nornir.sync.appleCalendar"
         static let syncHealthKit = "nornir.sync.healthKit"
@@ -296,6 +298,8 @@ final class AIConfigStore {
         static let navOrder = "nornir.nav.order"
         static let navLaunch = "nornir.nav.launch"
         static let navLastTab = "nornir.nav.lastTab"
+        static let appLanguage = "nornir.app.language"
+        static let appCurrency = "nornir.spend.currency"
     }
 
     private var isLoadingScopedKey = false
@@ -385,6 +389,10 @@ final class AIConfigStore {
         didSet { UserDefaults.standard.set(dailyProteinGoal, forKey: Keys.dailyProtein) }
     }
 
+    var includeWorkoutCaloriesInBudget: Bool {
+        didSet { UserDefaults.standard.set(includeWorkoutCaloriesInBudget, forKey: Keys.includeWorkoutCalories) }
+    }
+
     var monthlyBudget: Double {
         didSet { UserDefaults.standard.set(monthlyBudget, forKey: Keys.monthlyBudget) }
     }
@@ -444,6 +452,32 @@ final class AIConfigStore {
                 UserDefaults.standard.removeObject(forKey: Keys.navLastTab)
             }
         }
+    }
+
+    var appLanguage: AppLanguage {
+        didSet {
+            UserDefaults.standard.set(appLanguage.rawValue, forKey: Keys.appLanguage)
+            L10n.update(language: appLanguage)
+        }
+    }
+
+    var appCurrency: AppCurrency {
+        didSet {
+            UserDefaults.standard.set(appCurrency.rawValue, forKey: Keys.appCurrency)
+            L10n.update(currency: appCurrency)
+        }
+    }
+
+    var resolvedLanguage: AppLanguage {
+        appLanguage.resolved()
+    }
+
+    var resolvedLocale: Locale {
+        appLanguage.locale
+    }
+
+    var currencySymbol: String {
+        appCurrency.resolvedSymbol(language: resolvedLanguage)
     }
 
     var effectiveLaunchTab: NornirTab {
@@ -524,6 +558,7 @@ final class AIConfigStore {
 
         let savedProtein = defaults.integer(forKey: Keys.dailyProtein)
         self.dailyProteinGoal = savedProtein > 0 ? savedProtein : 130
+        self.includeWorkoutCaloriesInBudget = defaults.object(forKey: Keys.includeWorkoutCalories) as? Bool ?? false
 
         let savedBudget = defaults.double(forKey: Keys.monthlyBudget)
         self.monthlyBudget = savedBudget > 0 ? savedBudget : 5000
@@ -548,6 +583,12 @@ final class AIConfigStore {
         let rawLaunch = defaults.string(forKey: Keys.navLaunch)
         self.launchTabPreference = rawLaunch.flatMap(LaunchTabPreference.init(rawValue:)) ?? .first
         self.lastSelectedTab = defaults.string(forKey: Keys.navLastTab).flatMap(NornirTab.init(rawValue:))
+
+        let savedLang = defaults.string(forKey: Keys.appLanguage).flatMap(AppLanguage.init(rawValue:)) ?? .system
+        self.appLanguage = savedLang
+        let savedCurr = defaults.string(forKey: Keys.appCurrency).flatMap(AppCurrency.init(rawValue:)) ?? .auto
+        self.appCurrency = savedCurr
+        L10n.update(language: savedLang, currency: savedCurr)
     }
 
     func applyPreset(_ preset: AIProviderPreset) {

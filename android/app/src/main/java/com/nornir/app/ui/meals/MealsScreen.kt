@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Settings
@@ -107,6 +108,11 @@ import com.nornir.app.data.local.MealRecordEntity
 import com.nornir.app.data.local.MealType
 import com.nornir.app.domain.AIVisionClient
 import com.nornir.app.domain.DayKeyFormatter
+import com.nornir.app.domain.L10n
+import com.nornir.app.domain.WorkoutCalorieEstimator
+import com.nornir.app.domain.tr
+import com.nornir.app.domain.trPick
+import com.nornir.app.system.LocalOcrService
 import com.nornir.app.ui.theme.NornirCard
 import com.nornir.app.ui.theme.NornirColors
 import com.nornir.app.ui.theme.NornirIcons
@@ -130,6 +136,7 @@ fun MealsScreen(
     onOpenSettings: () -> Unit,
     onOpenAISettings: () -> Unit = onOpenSettings,
     onOpenMealsGoal: () -> Unit = onOpenSettings,
+    onOpenTrain: () -> Unit = {},
     pendingQuickCamera: Boolean = false,
     onConsumeQuickCamera: () -> Unit = {}
 ) {
@@ -140,6 +147,9 @@ fun MealsScreen(
 
     val config by app.configStore.configFlow.collectAsState()
     val allMeals by app.database.mealDao().observeAllMeals().collectAsState(initial = emptyList())
+    val allWorkoutLogs by app.database.workoutDao().observeAllLogs().collectAsState(initial = emptyList())
+    val allWorkoutSessions by app.database.workoutDao().observeAllSessions().collectAsState(initial = emptyList())
+    val bodyRecords by app.database.bodyMetricDao().observeAllRecords().collectAsState(initial = emptyList())
 
     var showCameraDialog by remember { mutableStateOf(false) }
     var showManualSheet by remember { mutableStateOf(false) }
@@ -167,6 +177,9 @@ fun MealsScreen(
                 errorMessage = "图片处理失败，请重新拍摄。"
                 return@launch
             }
+            val visionUploadBytes = runCatching {
+                AIVisionClient.compressPhotoForVision(context, uri)
+            }.getOrElse { jpegBytes }
             val savedPath = runCatching {
                 AIVisionClient.saveMealPhotoLocally(context, jpegBytes)
             }.getOrNull()
@@ -177,14 +190,16 @@ fun MealsScreen(
                 mealTypeRaw = MealType.suggested().rawValue,
                 title = "正在识别餐食…",
                 statusRaw = MealAnalysisStatus.PENDING.rawValue,
-                aiSummary = "正在由 ${snapshot.provider.title} 分析菜品与份量",
+                aiSummary = "正在由 ${snapshot.provider.title} 结合本地识字精准估算热量",
                 photoPath = savedPath
             )
             app.database.mealDao().upsertMeal(pendingMeal)
 
             try {
+                val ocrText = runCatching { LocalOcrService.recognizeText(context, uri) }.getOrDefault("")
                 val result = AIVisionClient.analyzeMealPhoto(
-                    imageBytes = jpegBytes,
+                    imageBytes = visionUploadBytes,
+                    ocrText = ocrText,
                     config = snapshot
                 )
                 val existing = app.database.mealDao().getById(pendingMeal.id) ?: return@launch
@@ -304,6 +319,18 @@ fun MealsScreen(
     val totalCarbs = remember(effectiveDayMeals) { effectiveDayMeals.sumOf { it.effectiveCarbs } }
     val totalFat = remember(effectiveDayMeals) { effectiveDayMeals.sumOf { it.effectiveFat } }
 
+    val effectiveBodyWeightKg = remember(bodyRecords, config.bodySex) {
+        WorkoutCalorieEstimator.effectiveBodyWeightKg(
+            latestRecordedKg = bodyRecords.firstOrNull { it.hasWeight }?.weightKg,
+            sex = config.bodySex
+        )
+    }
+    val dayWorkoutBurn = remember(allWorkoutLogs, allWorkoutSessions, selectedDayKey, effectiveBodyWeightKg) {
+        val dayLogs = allWorkoutLogs.filter { it.dayKey == selectedDayKey }
+        val daySessions = allWorkoutSessions.filter { it.dayKey == selectedDayKey }
+        WorkoutCalorieEstimator.dailyBurnSummary(dayLogs, daySessions, effectiveBodyWeightKg)
+    }
+
     val frequentMeals = remember(allMeals) {
         val seen = mutableSetOf<String>()
         val list = mutableListOf<MealRecordEntity>()
@@ -339,13 +366,13 @@ fun MealsScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             CenterAlignedTopAppBar(
-                title = { Text("饮食", fontWeight = FontWeight.Bold) },
+                title = { Text(tr("饮食"), fontWeight = FontWeight.Bold) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 navigationIcon = {
                     Box(modifier = Modifier.padding(start = 12.dp)) {
                         NornirTopBarCircleButton(
                             icon = Icons.Rounded.CalendarMonth,
-                            contentDescription = "选择日期",
+                            contentDescription = tr("选择日期"),
                             onClick = { showDateJumpDialog = true }
                         )
                     }
@@ -358,12 +385,12 @@ fun MealsScreen(
                     ) {
                         NornirTopBarCircleButton(
                             icon = Icons.Rounded.AutoAwesome,
-                            contentDescription = "打开 AI 助手",
+                            contentDescription = tr("打开 AI 助手"),
                             onClick = onOpenAssistant
                         )
                         NornirTopBarCircleButton(
                             icon = Icons.Rounded.Settings,
-                            contentDescription = "设置",
+                            contentDescription = tr("设置"),
                             onClick = onOpenSettings
                         )
                     }
@@ -421,8 +448,14 @@ fun MealsScreen(
                     totalFat = totalFat,
                     calorieGoal = config.dailyCalorieGoal,
                     proteinGoal = config.dailyProteinGoal,
+                    workoutBurnKcal = dayWorkoutBurn.totalBurnedKcal,
+                    includeWorkoutCaloriesInBudget = config.includeWorkoutCaloriesInBudget,
                     isAIConfigured = config.aiSnapshot.isConfigured,
                     onOpenMealsGoal = onOpenMealsGoal,
+                    onOpenTrain = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenTrain()
+                    },
                     onCameraCapture = { triggerCameraOrPicker() },
                     onPhotoLibrary = {
                         photoPickerLauncher.launch(
@@ -470,7 +503,7 @@ fun MealsScreen(
                 item(key = "frequent") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "常吃复记",
+                            text = tr("常吃复记"),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(start = 4.dp)
@@ -645,7 +678,7 @@ private fun MealWeeklyCalendarCard(
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("饮食日历", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(tr("饮食日历"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
                         DayKeyFormatter.weekRangeFullLabel(selectedDate),
                         style = MaterialTheme.typography.bodySmall.tabular(),
@@ -659,7 +692,7 @@ private fun MealWeeklyCalendarCard(
                         modifier = Modifier.clip(CircleShape).clickable(onClick = onJumpToday)
                     ) {
                         Text(
-                            "回到今天",
+                            tr("回到今天"),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = NornirColors.MealsAccent,
@@ -778,28 +811,59 @@ private fun DailyNutritionCard(
     totalFat: Double,
     calorieGoal: Int,
     proteinGoal: Int,
+    workoutBurnKcal: Double,
+    includeWorkoutCaloriesInBudget: Boolean,
     isAIConfigured: Boolean,
     onOpenMealsGoal: () -> Unit,
+    onOpenTrain: () -> Unit,
     onCameraCapture: () -> Unit,
     onPhotoLibrary: () -> Unit,
     onManualAdd: () -> Unit
 ) {
-    val goal = max(500.0, calorieGoal.toDouble())
-    val targetProgress = min(1.0, totalCalories / goal).toFloat()
+    val baseGoal = max(500.0, calorieGoal.toDouble())
+    val burnRounded = workoutBurnKcal.roundToInt().coerceAtLeast(0)
+    val effectiveGoal = baseGoal + if (includeWorkoutCaloriesInBudget) workoutBurnKcal.coerceAtLeast(0.0) else 0.0
+    val targetProgress = min(1.0, totalCalories / effectiveGoal).toFloat()
     val animatedProgress by animateFloatAsState(
         targetValue = targetProgress,
         animationSpec = spring(dampingRatio = 0.9f, stiffness = 300f),
         label = "calRing"
     )
-    val remaining = (goal - totalCalories).roundToInt()
-    val isOver = totalCalories > goal
+    val remaining = (effectiveGoal - totalCalories).roundToInt()
+    val isOver = totalCalories > effectiveGoal
     val ringColor = if (isOver) NornirColors.Coral else NornirColors.MealsAccent
     val intFmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
 
     val headline = when {
-        isOver -> "已超出 ${intFmt.format(abs(remaining))} kcal"
-        remaining == 0 -> "已达到热量目标"
-        else -> "还可摄入 ${intFmt.format(remaining)} kcal"
+        isOver -> trPick(
+            zhHans = "已超出 ${intFmt.format(abs(remaining))} kcal",
+            zhHant = "已超出 ${intFmt.format(abs(remaining))} kcal",
+            en = "Over by ${intFmt.format(abs(remaining))} kcal",
+            ja = "${intFmt.format(abs(remaining))} kcal 超過"
+        )
+        remaining == 0 -> tr("已达到热量目标")
+        else -> trPick(
+            zhHans = "还可摄入 ${intFmt.format(remaining)} kcal",
+            zhHant = "還可攝取 ${intFmt.format(remaining)} kcal",
+            en = "${intFmt.format(remaining)} kcal left",
+            ja = "あと ${intFmt.format(remaining)} kcal"
+        )
+    }
+
+    val goalSubtitle = if (burnRounded > 0 && includeWorkoutCaloriesInBudget) {
+        trPick(
+            zhHans = "基础 ${intFmt.format(calorieGoal)} + 运动 ${intFmt.format(burnRounded)} · 蛋白 ${proteinGoal}g",
+            zhHant = "基礎 ${intFmt.format(calorieGoal)} + 運動 ${intFmt.format(burnRounded)} · 蛋白 ${proteinGoal}g",
+            en = "Base ${intFmt.format(calorieGoal)} + Active ${intFmt.format(burnRounded)} · ${proteinGoal}g P",
+            ja = "基準 ${intFmt.format(calorieGoal)} + 運動 ${intFmt.format(burnRounded)} · P ${proteinGoal}g"
+        )
+    } else {
+        trPick(
+            zhHans = "目标 ${intFmt.format(calorieGoal)} kcal · 蛋白 ${proteinGoal}g",
+            zhHant = "目標 ${intFmt.format(calorieGoal)} kcal · 蛋白 ${proteinGoal}g",
+            en = "Goal ${intFmt.format(calorieGoal)} kcal · ${proteinGoal}g protein",
+            ja = "目標 ${intFmt.format(calorieGoal)} kcal · P ${proteinGoal}g"
+        )
     }
 
     NornirCard {
@@ -860,9 +924,11 @@ private fun DailyNutritionCard(
                         )
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "目标 ${intFmt.format(calorieGoal)} kcal · 蛋白 ${proteinGoal}g",
+                                text = goalSubtitle,
                                 style = MaterialTheme.typography.labelSmall.tabular(),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Icon(
                                 Icons.Rounded.ChevronRight,
@@ -877,9 +943,67 @@ private fun DailyNutritionCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        MacroBar("蛋白质", totalProtein, proteinGoal.toDouble(), NornirColors.ProteinColor, Modifier.weight(1f))
-                        MacroBar("碳水", totalCarbs, 220.0, NornirColors.CarbsColor, Modifier.weight(1f))
-                        MacroBar("脂肪", totalFat, 65.0, NornirColors.FatColor, Modifier.weight(1f))
+                        MacroBar(tr("蛋白质"), totalProtein, proteinGoal.toDouble(), NornirColors.ProteinColor, Modifier.weight(1f))
+                        MacroBar(tr("碳水"), totalCarbs, 220.0, NornirColors.CarbsColor, Modifier.weight(1f))
+                        MacroBar(tr("脂肪"), totalFat, 65.0, NornirColors.FatColor, Modifier.weight(1f))
+                    }
+                }
+            }
+
+            if (burnRounded > 0) {
+                val netKcal = (totalCalories - workoutBurnKcal).roundToInt()
+                Surface(
+                    color = NornirColors.TrainAccent.copy(alpha = 0.09f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenTrain)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.LocalFireDepartment,
+                            contentDescription = null,
+                            tint = NornirColors.TrainAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = trPick(
+                                zhHans = "运动消耗 ${intFmt.format(burnRounded)} kcal",
+                                zhHant = "運動消耗 ${intFmt.format(burnRounded)} kcal",
+                                en = "Workout Burn ${intFmt.format(burnRounded)} kcal",
+                                ja = "運動消費 ${intFmt.format(burnRounded)} kcal"
+                            ),
+                            style = MaterialTheme.typography.labelMedium.tabular(),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            text = trPick(
+                                zhHans = "净摄入 ${intFmt.format(netKcal)} kcal",
+                                zhHant = "淨攝取 ${intFmt.format(netKcal)} kcal",
+                                en = "Net ${intFmt.format(netKcal)} kcal",
+                                ja = "純摂取 ${intFmt.format(netKcal)} kcal"
+                            ),
+                            style = MaterialTheme.typography.labelMedium.tabular(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.size(15.dp)
+                        )
                     }
                 }
             }
@@ -895,7 +1019,7 @@ private fun DailyNutritionCard(
                     ) {
                         Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("拍餐算卡", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(tr("拍餐算卡"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -904,13 +1028,13 @@ private fun DailyNutritionCard(
                         TextButton(onClick = onPhotoLibrary, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
                             Spacer(Modifier.width(6.dp))
-                            Text("相册识餐", color = MaterialTheme.colorScheme.onSurface)
+                            Text(tr("相册识餐"), color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Box(Modifier.width(1.dp).height(16.dp).background(MaterialTheme.colorScheme.outlineVariant))
                         TextButton(onClick = onManualAdd, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
                             Spacer(Modifier.width(6.dp))
-                            Text("手动 / 扫码", color = MaterialTheme.colorScheme.onSurface)
+                            Text(tr("手动 / 扫码"), color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 } else {
@@ -922,7 +1046,7 @@ private fun DailyNutritionCard(
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("手动 / 扫码记餐", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(tr("手动 / 扫码记餐"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

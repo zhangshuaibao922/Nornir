@@ -53,6 +53,7 @@ class AutoExpenseNotifier(private val context: Context) {
         expenseId: String,
         merchant: String,
         amount: Double,
+        isIncome: Boolean = false,
         category: ExpenseCategory,
         isDuplicate: Boolean
     ) {
@@ -60,6 +61,7 @@ class AutoExpenseNotifier(private val context: Context) {
         ensureChannel()
 
         val notificationId = expenseId.hashCode()
+        val sign = if (isIncome) "+" else "-"
         val formattedAmount = String.format(Locale.US, "%.2f", amount)
 
         val openSpendIntent = Intent(context, MainActivity::class.java).apply {
@@ -82,8 +84,20 @@ class AutoExpenseNotifier(private val context: Context) {
         if (isDuplicate) {
             builder
                 .setContentTitle("检测到重复账单，已跳过")
-                .setContentText("$merchant ¥$formattedAmount")
+                .setContentText("$merchant ${sign}¥$formattedAmount")
         } else {
+            val flipIntent = Intent(context, UndoExpenseReceiver::class.java).apply {
+                action = ACTION_FLIP_EXPENSE_SIGN
+                putExtra(EXTRA_EXPENSE_ID, expenseId)
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            }
+            val flipPendingIntent = PendingIntent.getBroadcast(
+                context,
+                notificationId xor 0x5A5A,
+                flipIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
             val undoIntent = Intent(context, UndoExpenseReceiver::class.java).apply {
                 action = ACTION_UNDO_EXPENSE
                 putExtra(EXTRA_EXPENSE_ID, expenseId)
@@ -98,8 +112,9 @@ class AutoExpenseNotifier(private val context: Context) {
 
             builder
                 .setContentTitle("已自动记账 · ${category.title}")
-                .setContentText("$merchant  ¥$formattedAmount")
-                .addAction(0, "撤销这笔记录", undoPendingIntent)
+                .setContentText("$merchant  ${sign}¥$formattedAmount")
+                .addAction(0, if (isIncome) "改为支出" else "改为收入", flipPendingIntent)
+                .addAction(0, "撤销", undoPendingIntent)
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -118,6 +133,7 @@ class AutoExpenseNotifier(private val context: Context) {
     companion object {
         const val CHANNEL_ID = "nornir_auto_expense"
         const val ACTION_UNDO_EXPENSE = "com.nornir.app.ACTION_UNDO_EXPENSE"
+        const val ACTION_FLIP_EXPENSE_SIGN = "com.nornir.app.ACTION_FLIP_EXPENSE_SIGN"
         const val EXTRA_EXPENSE_ID = "extra_expense_id"
         const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
     }
@@ -125,7 +141,10 @@ class AutoExpenseNotifier(private val context: Context) {
 
 class UndoExpenseReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != AutoExpenseNotifier.ACTION_UNDO_EXPENSE) return
+        val action = intent.action ?: return
+        if (action != AutoExpenseNotifier.ACTION_UNDO_EXPENSE &&
+            action != AutoExpenseNotifier.ACTION_FLIP_EXPENSE_SIGN
+        ) return
         val expenseId = intent.getStringExtra(AutoExpenseNotifier.EXTRA_EXPENSE_ID) ?: return
         val notificationId = intent.getIntExtra(AutoExpenseNotifier.EXTRA_NOTIFICATION_ID, -1)
 
@@ -133,7 +152,25 @@ class UndoExpenseReceiver : BroadcastReceiver() {
         val app = NornirApplication.from(context)
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                app.database.expenseDao().deleteById(expenseId)
+                if (action == AutoExpenseNotifier.ACTION_UNDO_EXPENSE) {
+                    app.database.expenseDao().deleteById(expenseId)
+                } else {
+                    val existing = app.database.expenseDao().getById(expenseId)
+                    if (existing != null) {
+                        val flippedIncome = !existing.isIncome
+                        val updatedCat = if (flippedIncome) {
+                            ExpenseCategory.INCOME
+                        } else {
+                            com.nornir.app.domain.ExpenseParser.inferCategory(existing.merchant, existing.rawSnippet)
+                        }
+                        app.database.expenseDao().upsertExpense(
+                            existing.copy(
+                                isIncome = flippedIncome,
+                                categoryRaw = updatedCat.rawValue
+                            )
+                        )
+                    }
+                }
                 if (notificationId != -1) {
                     NotificationManagerCompat.from(context).cancel(notificationId)
                 }

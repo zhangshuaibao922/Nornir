@@ -11,6 +11,7 @@ struct WorkoutTaskBuilderSheet: View {
     @Query(sort: \GymEquipment.sortOrder) private var equipments: [GymEquipment]
     @Query(sort: \WorkoutSetLog.performedAt, order: .reverse) private var allLogs: [WorkoutSetLog]
     @Query(sort: \WorkoutTemplate.sortOrder) private var templates: [WorkoutTemplate]
+    @Query private var allSessions: [WorkoutSession]
 
     let targetDate: Date
     let existingSession: WorkoutSession?
@@ -37,6 +38,12 @@ struct WorkoutTaskBuilderSheet: View {
 
     private var isToday: Bool {
         Calendar.current.isDateInToday(targetDate)
+    }
+
+    private var hasActiveSessionElsewhere: Bool {
+        allSessions.contains { sess in
+            sess.status == .inProgress && sess.id != existingSession?.id
+        }
     }
 
     private var navigationTitleText: String {
@@ -189,12 +196,21 @@ struct WorkoutTaskBuilderSheet: View {
             .listStyle(.insetGrouped)
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 0) {
+                VStack(spacing: 6) {
+                    if hasActiveSessionElsewhere {
+                        Text("当前已有训练正在进行，可先存为待开始计划")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     Button {
                         isFieldFocused = false
-                        startTask()
+                        if hasActiveSessionElsewhere {
+                            saveAsPlannedAndDismiss()
+                        } else {
+                            startTask()
+                        }
                     } label: {
-                        Text("开始执行训练")
+                        Text(hasActiveSessionElsewhere ? "存为待开始计划" : "开始执行训练")
                             .font(.headline)
                             .frame(maxWidth: .infinity, minHeight: 24)
                     }
@@ -204,9 +220,10 @@ struct WorkoutTaskBuilderSheet: View {
                     .tint(NornirTheme.trainFilledAccent)
                     .disabled(items.isEmpty)
                     .padding(.horizontal, NornirTheme.spacingMD)
-                    .padding(.top, 10)
+                    .padding(.top, hasActiveSessionElsewhere ? 2 : 10)
                     .padding(.bottom, 10)
                 }
+                .padding(.top, hasActiveSessionElsewhere ? 8 : 0)
                 .background(.bar)
             }
             .navigationTitle(navigationTitleText)
@@ -215,15 +232,13 @@ struct WorkoutTaskBuilderSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
-                if !isAdditionalSessionToday {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("存为计划") {
-                            isFieldFocused = false
-                            saveAsPlannedAndDismiss()
-                        }
-                        .fontWeight(.semibold)
-                        .disabled(items.isEmpty)
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("存为计划") {
+                        isFieldFocused = false
+                        saveAsPlannedAndDismiss()
                     }
+                    .fontWeight(.semibold)
+                    .disabled(items.isEmpty)
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -811,8 +826,20 @@ struct WeeklyPlanEditorSheet: View {
             let weekday = idx + 1
             let dk = DayKeyFormatter.dayKey(for: date)
 
-            // Sync day-specific planned WorkoutSession first so Weekly Plan Editor matches the main strip 1:1
-            if let plannedSession = allSessions.first(where: { $0.dayKey == dk && $0.status == .planned }) {
+            // Sync day-specific planned WorkoutSessions cleanly while protecting multi-session days
+            let dayPlannedSessions = allSessions
+                .filter { $0.dayKey == dk && $0.status == .planned }
+                .sorted { $0.updatedAt < $1.updatedAt }
+            if dayPlannedSessions.count > 1 {
+                map[weekday] = DayPlanDraft(
+                    title: "\(dayPlannedSessions.count) 场独立计划",
+                    templateKey: nil,
+                    isRestDay: false,
+                    preservesCustomSession: true,
+                    customSessionId: nil,
+                    customActionSummary: "单日多场 · 独立管理"
+                )
+            } else if let plannedSession = dayPlannedSessions.first {
                 let tplName = plannedSession.templateKey.flatMap { templatesByKey[$0]?.name }
                 let resolvedTitle = !plannedSession.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? plannedSession.title
@@ -904,12 +931,12 @@ struct WeeklyPlanEditorSheet: View {
 
             let draft = drafts[weekday] ?? DayPlanDraft()
 
-            // If the user replaced, cleared, or turned a day with a standalone planned session into Rest Day,
-            // clean up that stale WorkoutSession(status: .planned) so the main calendar strip immediately syncs!
+            // Only delete a single stale planned session if the user explicitly replaced/cleared it;
+            // NEVER bulk-wipe standalone multi-session planned items!
             if !draft.preservesCustomSession {
-                let stalePlanned = allSessions.filter { $0.dayKey == dk && $0.status == .planned }
-                for stale in stalePlanned {
-                    modelContext.delete(stale)
+                let dayPlanned = allSessions.filter { $0.dayKey == dk && $0.status == .planned }
+                if dayPlanned.count == 1, let single = dayPlanned.first {
+                    modelContext.delete(single)
                 }
             }
 

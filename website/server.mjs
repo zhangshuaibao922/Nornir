@@ -31,14 +31,24 @@ const MIME_TYPES = {
   ".webp": "image/webp",
   ".svg": "image/svg+xml",
   ".ico": "image/x-icon",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
   ".apk": "application/vnd.android.package-archive",
 };
 
 const EXACT_ALLOWED_FILES = new Set([
   "/index.html",
+  "/privacy.html",
+  "/support.html",
   "/styles.css",
   "/app.js",
   "/robots.txt",
+]);
+
+const CLEAN_HTML_ALIASES = new Map([
+  ["/", "/index.html"],
+  ["/privacy", "/privacy.html"],
+  ["/support", "/support.html"],
 ]);
 
 const ALLOWED_PREFIXES = ["/assets/", "/downloads/"];
@@ -48,7 +58,7 @@ const BLOCKED_BOT_UA_RE =
 
 const SECURITY_HEADERS = {
   "Content-Security-Policy":
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'",
   "X-Frame-Options": "DENY",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "strict-origin-when-cross-origin",
@@ -184,7 +194,8 @@ function resolveAllowedPath(rawUrl) {
     return null;
   }
 
-  if (pathname === "/") pathname = "/index.html";
+  const aliased = CLEAN_HTML_ALIASES.get(pathname);
+  if (aliased) pathname = aliased;
   if (pathname.includes("\0") || pathname.includes("\\") || pathname.includes("..")) {
     return null;
   }

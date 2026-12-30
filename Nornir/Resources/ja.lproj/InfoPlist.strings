@@ -1,0 +1,7 @@
+"NSCalendarsFullAccessUsageDescription" = "Apple カレンダーに専用の「Nornir ワークアウト」カレンダーを作成し、トレーニング記録を同期するために使用します。";
+"NSCameraUsageDescription" = "食事写真のカロリー推定、体脂肪率の目安推定、食品バーコードのスキャンに使用します。";
+"NSHealthShareUsageDescription" = "日々のアクティブエネルギー目標の比較に使用します。";
+"NSHealthUpdateUsageDescription" = "食事の栄養素、体重、体脂肪率の記録を Apple ヘルスケアに書き込むために使用します。";
+"NSMicrophoneUsageDescription" = "AI アシスタントで音声入力によりトレーニング、食事、体重、支出を素早く記録するために使用します。";
+"NSPhotoLibraryUsageDescription" = "アルバムから食事写真、栄養表示、決済スクリーンショットを選択して解析するために使用します。";
+"NSSpeechRecognitionUsageDescription" = "AI アシスタントでの音声をリアルタイムにテキスト変換するために使用します。";

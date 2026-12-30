@@ -18,16 +18,16 @@ enum ExpenseCategory: String, CaseIterable, Codable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .dining: return "餐饮"
-        case .transport: return "交通"
-        case .groceries: return "日用"
-        case .shopping: return "购物"
-        case .fitness: return "运动健身"
-        case .entertainment: return "娱乐"
-        case .housing: return "居住账单"
-        case .health: return "医疗"
-        case .income: return "收入"
-        case .other: return "其他"
+        case .dining: return L10n.t("餐饮")
+        case .transport: return L10n.t("交通")
+        case .groceries: return L10n.t("日用")
+        case .shopping: return L10n.t("购物")
+        case .fitness: return L10n.t("运动健身")
+        case .entertainment: return L10n.t("娱乐")
+        case .housing: return L10n.t("居住账单")
+        case .health: return L10n.t("医疗")
+        case .income: return L10n.t("收入")
+        case .other: return L10n.t("其他")
         }
     }
 
@@ -78,14 +78,14 @@ enum PaymentSource: String, CaseIterable, Codable, Sendable {
 
     var title: String {
         switch self {
-        case .applePay: return "Apple Pay"
-        case .wechatPay: return "微信支付"
-        case .alipay: return "支付宝"
-        case .bankSMS: return "银行短信"
-        case .screenshot: return "截屏自动记"
-        case .voice: return "Siri 语音"
-        case .csvImport: return "账单导入"
-        case .manual: return "手动记录"
+        case .applePay: return L10n.t("Apple Pay")
+        case .wechatPay: return L10n.t("微信支付")
+        case .alipay: return L10n.t("支付宝")
+        case .bankSMS: return L10n.t("银行扣款")
+        case .screenshot: return L10n.t("截屏自动记")
+        case .voice: return L10n.t("Siri 语音")
+        case .csvImport: return L10n.t("账单导入")
+        case .manual: return L10n.t("手动记录")
         }
     }
 

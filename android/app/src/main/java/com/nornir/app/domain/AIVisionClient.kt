@@ -149,6 +149,10 @@ object AIVisionClient {
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val numberRegex = Regex("""-?\d+(\.\d+)?""")
+    private const val KJ_PER_KCAL = 4.184
+
+    suspend fun compressPhotoForVision(context: Context, uri: Uri): ByteArray =
+        compressPhotoFromUri(context, uri, maxDimension = 1536, quality = 84)
 
     /**
      * Compresses a photo URI to <= 1024px long edge JPEG (quality 78) respecting EXIF orientation.
@@ -414,49 +418,68 @@ object AIVisionClient {
     suspend fun analyzeMealPhoto(
         imageBytes: ByteArray,
         extraHint: String = "",
+        ocrText: String = "",
         config: AIConfigurationSnapshot
     ): MealAnalysisResult {
         val visionConfig = config.forVision()
         if (!visionConfig.isConfigured) throw AIVisionException.MissingConfiguration()
-        NornirLogStore.info(NornirLogCategory.AI, "开始体脂识图 host=${visionConfig.displayHost} model=${visionConfig.modelName} imageKB=${imageBytes.size / 1024}")
+        val ocrSummary = NutritionLabelOcrParser.parse(ocrText)
+        NornirLogStore.info(
+            NornirLogCategory.AI,
+            "开始拍餐识图 host=${visionConfig.displayHost} model=${visionConfig.modelName} imageKB=${imageBytes.size / 1024} ocrChars=${ocrSummary.rawText.length} hasLabel=${ocrSummary.hasNutritionTable}"
+        )
 
         val base64 = Base64.encodeToString(imageBytes, Base64.NO_WRAP)
         val dataUrl = "data:image/jpeg;base64,$base64"
 
+        val langDirective = L10n.currentLanguage.aiResponseInstruction
         var userPrompt = """
-            请识别照片中的全部食物与饮品，按常见中餐/西餐份量合理估算每一项的克重、热量（千卡 kcal）及三大营养素（蛋白质、碳水、脂肪，单位克）。
-            若照片中拍到了包装食品/饮品的品牌规格或「营养成分表」（能量单位多为千焦 kJ），请优先按包装实际标注与净含量精准换算（1 kcal ≈ 4.184 kJ），不要脱离标签随意估算。
+            $langDirective
+            请识别照片中的全部食物与饮品，估算每一项实际可食用克重、热量（严格使用千卡 kcal）及三大营养素（蛋白质、碳水、脂肪，单位克）。
+
+            精准估算规则（务必遵守）：
+            1. 【单位严禁混淆】calories 字段必须是千卡 (kcal)，绝对不能把千焦 (kJ) 直接当千卡输出！若营养表标千焦，必须严格按 1 kcal = 4.184 kJ 换算。
+            2. 【包装食品与营养成分表】若拍到「营养成分表」（通常为每100g/100mL或每份），切勿直接照抄每100g数值当整份热量！必须结合净含量、单包/单个规格或画面实际食用量折算，并在 confidenceNote 写明换算公式。
+            3. 【未拍到营养表的包装/烘焙食品】根据常见商品规格与画面比例估算实际单份克重（例如单个面包/餐包通常 50~80g，不要盲目默认 100g），并在 confidenceNote 说明估算克重。
+            4. 【现做中餐/西餐/外卖】按可食部净重估算（去除骨头、外壳与未喝完的汤底），合理计入炒菜烹调油、酱汁、奶油夹心与糖分。
+            5. 【能量自洽校验】每一项必须大致满足 calories ≈ proteinGrams×4 + carbsGrams×4 + fatGrams×9（允许 ±15% 合理误差，酒精饮品除外）。
+
             直接输出一个紧凑的纯 JSON 对象，不要包含 markdown 代码块或额外解释，字段格式：
             {
-              "title": "简短餐食总称（如：红烧牛肉面）",
+              "title": "简短餐食总称（如：高钙水牛乳豆乳餐包）",
+              "energyUnit": "kcal",
               "summary": "一句20字以内的客观营养点评",
-              "confidenceNote": "估算说明（如：按常规一人份估算）",
+              "confidenceNote": "写明估算克重依据或营养表换算公式",
               "items": [
                 {
-                  "name": "菜品或主食名称",
-                  "estimatedGrams": 180,
-                  "calories": 240,
-                  "proteinGrams": 26,
-                  "carbsGrams": 12,
-                  "fatGrams": 8
+                  "name": "菜品、饮品或包装食品名称",
+                  "estimatedGrams": 65,
+                  "calories": 230,
+                  "proteinGrams": 5.5,
+                  "carbsGrams": 31.2,
+                  "fatGrams": 9.1
                 }
               ]
             }
         """.trimIndent()
 
+        if (ocrSummary.promptReference.isNotEmpty()) {
+            userPrompt += "\n\n${ocrSummary.promptReference}"
+        }
+
         val trimmedHint = extraHint.trim()
         if (trimmedHint.isNotEmpty()) {
-            userPrompt += "\n用户补充说明（请严格纳入估算）：$trimmedHint"
+            userPrompt += "\n\n用户补充说明（请严格优先采纳）：$trimmedHint"
         }
 
         val payload = buildJsonObject {
             put("model", visionConfig.modelName)
-            put("temperature", 0.2)
+            put("temperature", 0.15)
             put("max_tokens", 2400)
             put("messages", buildJsonArray {
                 add(buildJsonObject {
                     put("role", "system")
-                    put("content", "你是严谨的注册营养师与食物视觉估算助手。请直接输出合法 JSON 对象，无需冗长解释。")
+                    put("content", "你是严谨的注册营养师与食品标签核验助手。严格区分千卡(kcal)与千焦(kJ)、每100g与实际食用量，确保三大营养素热值自洽，直接输出合法 JSON 对象。")
                 })
                 add(buildJsonObject {
                     put("role", "user")
@@ -484,7 +507,7 @@ object AIVisionClient {
             isVision = true
         )
 
-        return runCatching { parseMealAnalysis(result.content) }.getOrElse { err ->
+        val parsed = runCatching { parseMealAnalysis(result.content) }.getOrElse { err ->
             if (result.finishReason == "length") {
                 val retry = executeWithCompatibilityRetry(
                     initialPayload = payload,
@@ -501,19 +524,26 @@ object AIVisionClient {
             }
             throw err
         }
+
+        NornirLogStore.info(
+            NornirLogCategory.AI,
+            "拍餐识图完成 title=${parsed.title} kcal=${parsed.totalCalories.roundToInt()} P=${parsed.totalProtein.roundToInt()}g C=${parsed.totalCarbs.roundToInt()}g F=${parsed.totalFat.roundToInt()}g items=${parsed.items.size}"
+        )
+        return parsed
     }
 
     suspend fun analyzeNutritionLabelPhoto(
         imageBytes: ByteArray,
         barcode: String = "",
+        ocrText: String = "",
         config: AIConfigurationSnapshot
     ): MealAnalysisResult {
         val hint = buildString {
             append("这是一张包装食品/饮品的营养成分表或包装照片。")
             if (barcode.isNotBlank()) append("商品条码：$barcode。")
-            append("请严格读取包装印刷的「营养成分表」与「净含量」：能量为千焦(kJ)时必须按 1 kcal = 4.184 kJ 换算为千卡；若看到净含量请换算为整瓶/整袋总量并在 confidenceNote 写明换算公式；未检出或标注 0 的项目必须输出 0，严禁凭空编造数值。")
+            append("请严格读取包装印刷的「营养成分表」与「净含量」：能量为千焦(kJ)时必须按 1 kcal = 4.184 kJ 换算为千卡；若看到净含量请换算为整瓶/整袋（或单小份）总量并在 confidenceNote 写明换算公式；未检出或标注 0 的项目必须输出 0，严禁凭空编造数值。")
         }
-        return analyzeMealPhoto(imageBytes = imageBytes, extraHint = hint, config = config)
+        return analyzeMealPhoto(imageBytes = imageBytes, extraHint = hint, ocrText = ocrText, config = config)
     }
 
     suspend fun analyzeBodyFatPhoto(
@@ -618,8 +648,14 @@ object AIVisionClient {
     ): ParsedExpense {
         if (!config.isConfigured) throw AIVisionException.MissingConfiguration()
 
+        val langDirective = L10n.currentLanguage.aiResponseInstruction
         val prompt = """
+            $langDirective
             从以下支付截图 OCR 文本、扣款短信或语音文本中提取消费记账信息。
+            重要规则：
+            - 凡是消费、支出、扣款、扣费、付款、支付成功、代扣、刷卡、转出或金额带负号（-）的记录，isIncome 必须为 false（支出）。
+            - 仅当文本明确表示工资、收入、收款成功、转入、已全额退款/退款到账时，isIncome 才为 true（收入）。
+            - 忽略支付页面底部的干扰按钮或活动文案（如“申请退款”“笔笔返现”“积分到账”“收款方”“零钱通转入”），不要据此误判为收入。
             直接返回一个纯 JSON 对象（不要 markdown）：
             {
               "amount": 19.9,
@@ -656,6 +692,91 @@ object AIVisionClient {
             isVision = false
         )
         return parseExpenseResult(result.content, rawText.take(240))
+    }
+
+    /**
+     * Multimodal Vision + OCR payment screenshot parser (WeChat Pay / Alipay / Google Wallet / Receipts).
+     * Automatically falls back to text-only [extractExpenseFromText] if the configured model does not support images.
+     */
+    suspend fun extractExpenseFromScreenshot(
+        imageBytes: ByteArray,
+        ocrText: String,
+        config: AIConfigurationSnapshot
+    ): ParsedExpense {
+        val visionConfig = config.forVision()
+        if (!visionConfig.isConfigured) throw AIVisionException.MissingConfiguration()
+        val trimmedOcr = ocrText.trim()
+        val base64 = Base64.encodeToString(imageBytes, Base64.NO_WRAP)
+        val ocrBlock = if (trimmedOcr.isNotEmpty()) {
+            "\n\n【设备离线 OCR 辅助文本（仅供参考，请以截图主视觉为准）】\n${trimmedOcr.take(1200)}"
+        } else {
+            ""
+        }
+
+        val langDirective = L10n.currentLanguage.aiResponseInstruction
+        val prompt = """
+            $langDirective
+            请结合这张支付截图（微信支付、支付宝、Google Wallet、银行账单或购物小票）提取核心交易信息。
+            严格规则：
+            1. 重点看页面中央的主金额（通常字号最大、带 - 或 + 号），忽略页面底部的干扰按钮、活动、余额、积分、优惠券（如「申请退款」「笔笔返现」「金币/积分到账」「收款方」「零钱通转入」）。
+            2. 凡是付款、消费、支出、扣款、支付成功、向商户转账或主金额带负号（-），isIncome 必须为 false。
+            3. 仅当页面明确为「收款成功」「收到转账」「已全额退款/退款已到账」「工资入账」或主金额明确带正号（+）时，isIncome 才为 true。
+            4. merchant 提取真实商户或对方简称（不要写「微信支付」「支付成功」「付款方式」等系统词）。
+            直接返回纯 JSON（不要 markdown）：
+            {
+              "amount": 27.50,
+              "isIncome": false,
+              "merchant": "瑞幸咖啡",
+              "category": "dining|transport|groceries|shopping|fitness|entertainment|housing|health|income|other",
+              "note": "简短备注（可为空）"
+            }$ocrBlock
+        """.trimIndent()
+
+        val payload = buildJsonObject {
+            put("model", visionConfig.modelName)
+            put("temperature", 0.0)
+            put("max_tokens", 1024)
+            put("messages", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", "system")
+                    put("content", "你是精准的支付截图财务解析器，严格区分消费支出与真实收入，只返回合法 JSON。")
+                })
+                add(buildJsonObject {
+                    put("role", "user")
+                    put("content", buildJsonArray {
+                        add(buildJsonObject {
+                            put("type", "text")
+                            put("text", prompt)
+                        })
+                        add(buildJsonObject {
+                            put("type", "image_url")
+                            put("image_url", buildJsonObject {
+                                put("url", "data:image/jpeg;base64,$base64")
+                            })
+                        })
+                    })
+                })
+            })
+        }
+
+        return try {
+            val result = executeWithCompatibilityRetry(
+                initialPayload = payload,
+                config = visionConfig,
+                initialMaxTokens = 1024,
+                expectJson = true,
+                isVision = true
+            )
+            val parsed = parseExpenseResult(result.content, trimmedOcr.take(240))
+            parsed.copy(source = if (trimmedOcr.isNotEmpty()) ExpenseParser.detectSource(trimmedOcr) else PaymentSource.SCREENSHOT)
+        } catch (e: Exception) {
+            if (trimmedOcr.isNotEmpty()) {
+                val fallback = extractExpenseFromText(trimmedOcr, config)
+                fallback.copy(source = ExpenseParser.detectSource(trimmedOcr))
+            } else {
+                throw e
+            }
+        }
     }
 
     // MARK: - Unified Compatibility & Reasoning-Model Resilience Engine
@@ -954,19 +1075,69 @@ object AIVisionClient {
         val root = runCatching { json.parseToJsonElement(jsonStr).jsonObject }.getOrNull()
             ?: throw AIVisionException.InvalidJson(rawText)
 
+        val topUnitRaw = (strVal(root["energyUnit"]) ?: strVal(root["energy_unit"])).orEmpty().lowercase(Locale.ROOT)
+        val topUnitIsKj = topUnitRaw.contains("kj") || topUnitRaw.contains("千焦")
+
         val rawArray = runCatching {
             (root["items"] ?: root["foods"] ?: root["dishes"])?.jsonArray
         }.getOrNull().orEmpty()
+
+        var didAutoFixKj = false
+        var didReconcileMacros = false
+
+        fun sanitizeCalories(
+            name: String,
+            rawCal: Double,
+            rawCalStr: String?,
+            itemUnitIsKj: Boolean,
+            protein: Double,
+            carbs: Double,
+            fat: Double
+        ): Double {
+            var cal = max(0.0, rawCal)
+            val strLower = rawCalStr.orEmpty().lowercase(Locale.ROOT)
+            if ((itemUnitIsKj || topUnitIsKj || strLower.contains("kj") || strLower.contains("千焦")) && cal > 0.0) {
+                cal = kotlin.math.round(cal / KJ_PER_KCAL)
+                didAutoFixKj = true
+            }
+            val macroKcal = protein * 4.0 + carbs * 4.0 + fat * 9.0
+            if (cal <= 0.0 && macroKcal >= 10.0) return kotlin.math.round(macroKcal)
+            if (macroKcal >= 25.0 && cal > 0.0) {
+                val ratio = cal / macroKcal
+                if (ratio in 3.5..4.8) {
+                    val converted = kotlin.math.round(cal / KJ_PER_KCAL)
+                    didAutoFixKj = true
+                    return converted
+                }
+                if (!isAlcoholicFood(name) && (ratio > 1.85 || ratio < 0.52)) {
+                    didReconcileMacros = true
+                    return kotlin.math.round(macroKcal)
+                }
+            }
+            return cal
+        }
 
         val parsedItems = mutableListOf<MealFoodItem>()
         for (elem in rawArray) {
             val obj = runCatching { elem.jsonObject }.getOrNull() ?: continue
             val name = (strVal(obj["name"]) ?: strVal(obj["food"]) ?: strVal(obj["title"])).orEmpty().trim()
             val grams = max(1, (numVal(obj["estimatedGrams"]) ?: numVal(obj["estimated_grams"]) ?: numVal(obj["grams"]) ?: numVal(obj["weight_g"]) ?: 100.0).roundToInt())
-            val calories = max(0.0, numVal(obj["calories"]) ?: numVal(obj["kcal"]) ?: numVal(obj["energy_kcal"]) ?: 0.0)
+            val itemUnitRaw = (strVal(obj["energyUnit"]) ?: strVal(obj["energy_unit"])).orEmpty().lowercase(Locale.ROOT)
+            val itemUnitIsKj = itemUnitRaw.contains("kj") || itemUnitRaw.contains("千焦")
+            val rawCalElem = obj["calories"] ?: obj["kcal"] ?: obj["energy_kcal"] ?: obj["energy"]
+            val rawCalories = max(0.0, numVal(rawCalElem) ?: 0.0)
             val protein = max(0.0, numVal(obj["proteinGrams"]) ?: numVal(obj["protein_grams"]) ?: numVal(obj["protein"]) ?: 0.0)
             val carbs = max(0.0, numVal(obj["carbsGrams"]) ?: numVal(obj["carbs_grams"]) ?: numVal(obj["carbs"]) ?: numVal(obj["carbohydrates"]) ?: 0.0)
             val fat = max(0.0, numVal(obj["fatGrams"]) ?: numVal(obj["fat_grams"]) ?: numVal(obj["fat"]) ?: 0.0)
+            val calories = sanitizeCalories(
+                name = name.ifEmpty { "餐食条目" },
+                rawCal = rawCalories,
+                rawCalStr = strVal(rawCalElem),
+                itemUnitIsKj = itemUnitIsKj,
+                protein = protein,
+                carbs = carbs,
+                fat = fat
+            )
             if (name.isEmpty() && calories <= 0.0) continue
             parsedItems.add(
                 MealFoodItem(
@@ -982,16 +1153,22 @@ object AIVisionClient {
 
         val rawTitle = (strVal(root["title"]) ?: strVal(root["meal_name"]) ?: strVal(root["name"])).orEmpty().trim()
         if (parsedItems.isEmpty()) {
-            val topCal = max(0.0, numVal(root["calories"]) ?: numVal(root["totalCalories"]) ?: numVal(root["total_calories"]) ?: numVal(root["kcal"]) ?: 0.0)
+            val rawTopElem = root["calories"] ?: root["totalCalories"] ?: root["total_calories"] ?: root["kcal"] ?: root["energy"]
+            val rawTopCal = max(0.0, numVal(rawTopElem) ?: 0.0)
+            val topProtein = max(0.0, numVal(root["proteinGrams"]) ?: numVal(root["protein"]) ?: 0.0)
+            val topCarbs = max(0.0, numVal(root["carbsGrams"]) ?: numVal(root["carbs"]) ?: 0.0)
+            val topFat = max(0.0, numVal(root["fatGrams"]) ?: numVal(root["fat"]) ?: 0.0)
+            val topName = rawTitle.ifEmpty { "餐食记录" }
+            val topCal = sanitizeCalories(topName, rawTopCal, strVal(rawTopElem), topUnitIsKj, topProtein, topCarbs, topFat)
             if (topCal > 0.0) {
                 parsedItems.add(
                     MealFoodItem(
-                        name = rawTitle.ifEmpty { "餐食记录" },
+                        name = topName,
                         estimatedGrams = max(1, (numVal(root["estimatedGrams"]) ?: numVal(root["grams"]) ?: 250.0).roundToInt()),
                         calories = topCal,
-                        proteinGrams = max(0.0, numVal(root["proteinGrams"]) ?: numVal(root["protein"]) ?: 0.0),
-                        carbsGrams = max(0.0, numVal(root["carbsGrams"]) ?: numVal(root["carbs"]) ?: 0.0),
-                        fatGrams = max(0.0, numVal(root["fatGrams"]) ?: numVal(root["fat"]) ?: 0.0)
+                        proteinGrams = topProtein,
+                        carbsGrams = topCarbs,
+                        fatGrams = topFat
                     )
                 )
             }
@@ -1003,7 +1180,12 @@ object AIVisionClient {
 
         val finalTitle = rawTitle.ifEmpty { parsedItems.take(2).joinToString("、") { it.name } }
         val summary = (strVal(root["summary"]) ?: strVal(root["comment"])).orEmpty().trim()
-        val confidence = (strVal(root["confidenceNote"]) ?: strVal(root["confidence_note"]) ?: "按照片常规份量估算").trim()
+        var confidence = (strVal(root["confidenceNote"]) ?: strVal(root["confidence_note"]) ?: "按照片常规份量估算").trim()
+        if (didAutoFixKj && !confidence.contains("千焦")) {
+            confidence += "（已自动将千焦换算为千卡）"
+        } else if (didReconcileMacros && !confidence.contains("校准")) {
+            confidence += "（已按三大营养素热值自洽校准）"
+        }
 
         return MealAnalysisResult(
             title = finalTitle,
@@ -1011,6 +1193,12 @@ object AIVisionClient {
             summary = summary,
             confidenceNote = confidence
         )
+    }
+
+    private fun isAlcoholicFood(name: String): Boolean {
+        val lower = name.lowercase(Locale.ROOT)
+        val markers = listOf("啤酒", "红酒", "白酒", "葡萄酒", "清酒", "梅酒", "威士忌", "鸡尾酒", "米酒", "黄酒", "伏特加", "酒", "beer", "wine", "whisky", "whiskey", "vodka", "cocktail", "sake")
+        return markers.any { lower.contains(it) }
     }
 
     fun parseBodyFatAnalysis(rawText: String, sex: BodySex): BodyFatAnalysisResult {
@@ -1049,10 +1237,11 @@ object AIVisionClient {
         val root = runCatching { json.parseToJsonElement(jsonStr).jsonObject }.getOrNull()
             ?: throw AIVisionException.InvalidJson(rawText)
         val amount = numVal(root["amount"]) ?: throw AIVisionException.InvalidJson(rawText)
-        val category = ExpenseCategory.fromRaw(strVal(root["category"]))
+        val rawCategory = ExpenseCategory.fromRaw(strVal(root["category"]))
         val isIncome = (root["isIncome"] as? JsonPrimitive)?.booleanOrNull
             ?: (root["is_income"] as? JsonPrimitive)?.booleanOrNull
-            ?: (category == ExpenseCategory.INCOME)
+            ?: (rawCategory == ExpenseCategory.INCOME)
+        val category = if (isIncome) ExpenseCategory.INCOME else if (rawCategory == ExpenseCategory.INCOME) ExpenseCategory.OTHER else rawCategory
         val merchant = strVal(root["merchant"]).orEmpty().trim()
         val note = strVal(root["note"]).orEmpty().trim()
 
@@ -1110,5 +1299,145 @@ object AIVisionClient {
         val s = p.contentOrNull?.trim()?.replace(",", "") ?: return null
         s.toDoubleOrNull()?.let { return it }
         return numberRegex.find(s)?.value?.toDoubleOrNull()
+    }
+}
+
+data class NutritionLabelOcrSummary(
+    val rawText: String,
+    val basisAmount: Double?,
+    val basisIsPerServing: Boolean,
+    val netWeightAmount: Double?,
+    val singleUnitAmount: Double?,
+    val energyValue: Double?,
+    val energyIsKj: Boolean,
+    val proteinPerBasis: Double?,
+    val carbsPerBasis: Double?,
+    val fatPerBasis: Double?
+) {
+    val hasNutritionTable: Boolean
+        get() = energyValue != null || (proteinPerBasis != null && (carbsPerBasis != null || fatPerBasis != null))
+
+    val kcalPerBasis: Double?
+        get() = energyValue?.let { if (energyIsKj) it / 4.184 else it }
+
+    val promptReference: String
+        get() {
+            val cleanRaw = rawText.trim()
+            if (cleanRaw.isEmpty()) return ""
+            val blocks = mutableListOf(
+                "【本机高分辨率 OCR 识字结果（可用于看清包装商品名、净含量与营养成分表小字）】\n${cleanRaw.take(600)}"
+            )
+            val mathLines = mutableListOf<String>()
+            val basis = basisAmount ?: 100.0
+            val basisTag = if (basisIsPerServing) "每份(${cleanNum(basis)}g/mL)" else "每${cleanNum(basis)}g/mL"
+            val kcalBase = kcalPerBasis
+            val energyVal = energyValue
+            if (kcalBase != null && energyVal != null) {
+                val macroParts = buildList {
+                    proteinPerBasis?.let { add("蛋白 ${cleanNum(it)}g") }
+                    carbsPerBasis?.let { add("碳水 ${cleanNum(it)}g") }
+                    fatPerBasis?.let { add("脂肪 ${cleanNum(it)}g") }
+                }
+                val suffix = if (macroParts.isEmpty()) "" else "（${macroParts.joinToString(" · ")}）"
+                val unitPart = if (energyIsKj) "kJ ÷ 4.184 = " else "kcal = "
+                mathLines.add("• 营养表 $basisTag 能量：${cleanNum(energyVal)} $unitPart${kcalBase.roundToInt()} kcal$suffix")
+
+                if (singleUnitAmount != null && singleUnitAmount > 0.0 && abs(singleUnitAmount - basis) > 0.5) {
+                    val scaled = (kcalBase * (singleUnitAmount / basis)).roundToInt()
+                    mathLines.add("• 若食用单小份/单个(${cleanNum(singleUnitAmount)}g/mL)：约 $scaled kcal")
+                }
+                if (netWeightAmount != null && netWeightAmount > 0.0 && abs(netWeightAmount - basis) > 0.5) {
+                    val factor = netWeightAmount / basis
+                    val scaled = (kcalBase * factor).roundToInt()
+                    mathLines.add("• 若食用整包/整瓶净含量(${cleanNum(netWeightAmount)}g/mL)：约 $scaled kcal")
+                }
+            } else {
+                if (singleUnitAmount != null && singleUnitAmount > 0.0) {
+                    mathLines.add("• 检测到包装单小份规格：${cleanNum(singleUnitAmount)}g/mL")
+                }
+                if (netWeightAmount != null && netWeightAmount > 0.0) {
+                    mathLines.add("• 检测到包装总净含量：${cleanNum(netWeightAmount)}g/mL（请区分用户吃单个还是整包）")
+                }
+            }
+            if (mathLines.isNotEmpty()) {
+                blocks.add("【本机精确核验换算参考（请严格核对，勿算错 kJ÷4.184 或错把每100g当整份）】\n${mathLines.joinToString("\n")}")
+            }
+            return blocks.joinToString("\n")
+        }
+
+    private fun cleanNum(v: Double): String {
+        val r = kotlin.math.round(v)
+        return if (abs(r - v) < 0.05) r.toInt().toString() else String.format(Locale.US, "%.1f", v)
+    }
+}
+
+object NutritionLabelOcrParser {
+    private val servingBasisRegex = Regex("""每份\s*\(?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:g|克|ml|mL|毫升)\)?""", RegexOption.IGNORE_CASE)
+    private val per100Regex = Regex("""每\s*100\s*(?:g|克|ml|mL|毫升)""", RegexOption.IGNORE_CASE)
+    private val multiPackRegex = Regex("""([0-9]+(?:\.[0-9]+)?)\s*(?:g|克|ml|mL|毫升)\s*[xX]\s*([0-9]{1,3})""", RegexOption.IGNORE_CASE)
+    private val netGramsRegex = Regex("""(?:净含量|净重|规格|含量)\s*[:：]?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:g|克|ml|mL|毫升)""", RegexOption.IGNORE_CASE)
+    private val netKgRegex = Regex("""(?:净含量|净重|规格)\s*[:：]?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:kg|千克|升|L)\b""", RegexOption.IGNORE_CASE)
+    private val energyKjRegex = Regex("""(?:能量|Energy)\s*[^0-9\n]{0,8}([0-9]+(?:\.[0-9]+)?)\s*(?:kJ|千焦)""", RegexOption.IGNORE_CASE)
+    private val energyKcalRegex = Regex("""(?:能量|热量|Energy|Calories)\s*[^0-9\n]{0,8}([0-9]+(?:\.[0-9]+)?)\s*(?:kcal|千卡|大卡)""", RegexOption.IGNORE_CASE)
+    private val standaloneKjRegex = Regex("""([0-9]{2,5}(?:\.[0-9]+)?)\s*(?:kJ|千焦)""", RegexOption.IGNORE_CASE)
+    private val proteinRegex = Regex("""(?:蛋白质|Protein)\s*[^0-9\n]{0,8}([0-9]+(?:\.[0-9]+)?)\s*(?:g|克)""", RegexOption.IGNORE_CASE)
+    private val carbsRegex = Regex("""(?:碳水化合物|碳水|Carbohydrates?)\s*[^0-9\n]{0,8}([0-9]+(?:\.[0-9]+)?)\s*(?:g|克)""", RegexOption.IGNORE_CASE)
+    private val fatRegex = Regex("""(?:脂肪|Fat)\s*[^0-9\n]{0,8}([0-9]+(?:\.[0-9]+)?)\s*(?:g|克)""", RegexOption.IGNORE_CASE)
+
+    fun parse(rawText: String): NutritionLabelOcrSummary {
+        val norm = rawText
+            .replace("：", ":")
+            .replace("（", "(")
+            .replace("）", ")")
+            .replace("×", "x")
+            .replace("*", "x")
+            .trim()
+        if (norm.isEmpty()) {
+            return NutritionLabelOcrSummary("", null, false, null, null, null, true, null, null, null)
+        }
+
+        var basisAmount: Double? = null
+        var basisIsPerServing = false
+        servingBasisRegex.find(norm)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let {
+            basisAmount = it
+            basisIsPerServing = true
+        } ?: run {
+            if (per100Regex.containsMatchIn(norm)) basisAmount = 100.0
+        }
+
+        var singleUnit: Double? = null
+        var netWeight: Double? = null
+        multiPackRegex.find(norm)?.let { m ->
+            val u = m.groupValues.getOrNull(1)?.toDoubleOrNull()
+            val c = m.groupValues.getOrNull(2)?.toDoubleOrNull()
+            if (u != null && c != null && u > 0.0 && c >= 1.0) {
+                singleUnit = u
+                netWeight = u * c
+            }
+        }
+        netGramsRegex.find(norm)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.takeIf { it > 0.0 && it < 10_000.0 }?.let {
+            netWeight = it
+        } ?: netKgRegex.find(norm)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.takeIf { it > 0.0 && it < 20.0 }?.let {
+            netWeight = it * 1000.0
+        }
+
+        var energyVal: Double? = null
+        var energyIsKj = true
+        energyKjRegex.find(norm)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let {
+            energyVal = it; energyIsKj = true
+        } ?: energyKcalRegex.find(norm)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let {
+            energyVal = it; energyIsKj = false
+        } ?: standaloneKjRegex.find(norm)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let {
+            energyVal = it; energyIsKj = true
+        }
+
+        val protein = proteinRegex.find(norm)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+        val carbs = carbsRegex.find(norm)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+        val fat = fatRegex.find(norm)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+        if (basisAmount == null && (energyVal != null || protein != null)) {
+            basisAmount = 100.0
+        }
+
+        return NutritionLabelOcrSummary(norm, basisAmount, basisIsPerServing, netWeight, singleUnit, energyVal, energyIsKj, protein, carbs, fat)
     }
 }

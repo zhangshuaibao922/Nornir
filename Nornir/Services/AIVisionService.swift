@@ -116,7 +116,9 @@ enum AIVisionError: LocalizedError, Sendable {
 }
 
 enum AIVisionService {
-    /// Compresses a photo to <= 1024px long edge (~100–180 KB) for fast, crisp vision upload and compact storage.
+    private static let kjPerKcal: Double = 4.184
+
+    /// Compresses a photo to <= 1024px long edge (~100–180 KB) for compact local/CloudKit storage.
     static func compressPhoto(_ image: UIImage, maxDimension: CGFloat = 1024, quality: CGFloat = 0.78) -> Data? {
         let size = image.size
         guard size.width > 0, size.height > 0 else { return image.jpegData(compressionQuality: quality) }
@@ -133,6 +135,23 @@ enum AIVisionService {
             image.draw(in: CGRect(origin: .zero, size: targetSize))
         }
         return resized.jpegData(compressionQuality: quality)
+    }
+
+    /// Higher-clarity JPEG (<= 1536px @ 0.84) for Vision AI upload so small nutrition tables and food textures stay crisp.
+    static func compressPhotoForVision(_ image: UIImage) -> Data? {
+        compressPhoto(image, maxDimension: 1536, quality: 0.84)
+    }
+
+    /// Extracts on-device OCR text (free, offline) from a full-resolution or compressed meal/label image.
+    static func extractMealOCRText(from image: UIImage) async -> String {
+        guard let highResData = compressPhoto(image, maxDimension: 2048, quality: 0.90) ?? image.jpegData(compressionQuality: 0.90) else {
+            return ""
+        }
+        return (try? await ExpenseParserService.recognizeText(from: highResData)) ?? ""
+    }
+
+    static func extractMealOCRText(from imageData: Data) async -> String {
+        (try? await ExpenseParserService.recognizeText(from: imageData)) ?? ""
     }
 
     static func testConnection(config: AIConfigurationSnapshot) async throws -> String {
@@ -269,50 +288,76 @@ enum AIVisionService {
     static func analyzeMealPhoto(
         imageData: Data,
         extraHint: String = "",
+        ocrText: String = "",
         config: AIConfigurationSnapshot
     ) async throws -> MealAnalysisResult {
         let visionConfig = config.forVision()
         guard visionConfig.isConfigured else { throw AIVisionError.missingConfiguration }
 
         let safeImageData = ensureReasonableUploadJPEG(imageData)
-        NornirLogStore.shared.info(.ai, "开始拍餐识图 host=\(visionConfig.displayHost) model=\(visionConfig.modelName) imageKB=\(safeImageData.count / 1024)")
+        let resolvedOCR: String
+        if !ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            resolvedOCR = ocrText
+        } else {
+            resolvedOCR = await extractMealOCRText(from: safeImageData)
+        }
+        let ocrSummary = NutritionLabelOCRParser.parse(resolvedOCR)
+
+        NornirLogStore.shared.info(
+            .ai,
+            "开始拍餐识图 host=\(visionConfig.displayHost) model=\(visionConfig.modelName) imageKB=\(safeImageData.count / 1024) ocrChars=\(ocrSummary.rawText.count) hasLabel=\(ocrSummary.hasNutritionTable)"
+        )
         let base64 = safeImageData.base64EncodedString()
         let dataURL = "data:image/jpeg;base64,\(base64)"
 
+        let langDirective = L10n.currentLanguage.aiResponseInstruction
         var userPrompt = """
-        请识别照片中的全部食物与饮品，按常见中餐/西餐份量合理估算每一项的克重、热量（千卡 kcal）及三大营养素（蛋白质、碳水、脂肪，单位克）。
-        若照片中拍到了包装食品/饮品的品牌规格或「营养成分表」（能量单位多为千焦 kJ），请优先按包装实际标注与净含量精准换算（1 kcal ≈ 4.184 kJ），不要脱离标签随意估算。
+        \(langDirective)
+        请识别照片中的全部食物与饮品，估算每一项实际可食用克重、热量（严格使用千卡 kcal）及三大营养素（蛋白质、碳水、脂肪，单位克）。
+
+        精准估算规则（务必遵守）：
+        1. 【单位严禁混淆】calories 字段必须是千卡 (kcal)，绝对不能把千焦 (kJ) 直接当千卡输出！若营养表标千焦，必须严格按 1 kcal = 4.184 kJ 换算。
+        2. 【包装食品与营养成分表】若拍到「营养成分表」（通常为每100g/100mL或每份），切勿直接照抄每100g数值当整份热量！必须结合净含量、单包/单个规格或画面实际食用量折算，并在 confidenceNote 写明换算公式（例如：营养表 1480kJ/100g ≈ 354kcal，按单个 65g 折算 = 230kcal）。
+        3. 【未拍到营养表的包装/烘焙食品】根据常见商品规格与画面比例估算实际单份克重（例如单个面包/餐包通常 50~80g，不要盲目默认 100g），并在 confidenceNote 说明估算克重及建议拍背面营养表校准。
+        4. 【现做中餐/西餐/外卖】按可食部净重估算（去除骨头、外壳与未喝完的汤底），合理计入中餐炒菜烹调油、酱汁、芝士/奶油夹心与糖分。
+        5. 【能量自洽校验】每一项必须大致满足 calories ≈ proteinGrams×4 + carbsGrams×4 + fatGrams×9（允许 ±15% 合理误差，酒精饮品除外）。
+
         直接输出一个紧凑的纯 JSON 对象，不要 markdown 代码块或额外解释，字段格式：
         {
-          "title": "简短餐食总称（如：红烧牛肉面）",
+          "title": "简短餐食总称（如：高钙水牛乳豆乳餐包）",
+          "energyUnit": "kcal",
           "summary": "一句20字以内的客观营养点评",
-          "confidenceNote": "估算说明（如：按常规一人份估算）",
+          "confidenceNote": "写明估算克重依据或营养表换算公式（如：按单个约65g估算；或 1480kJ/100g×65g）",
           "items": [
             {
-              "name": "菜品或主食名称",
-              "estimatedGrams": 180,
-              "calories": 240,
-              "proteinGrams": 26,
-              "carbsGrams": 12,
-              "fatGrams": 8
+              "name": "菜品、饮品或包装食品名称",
+              "estimatedGrams": 65,
+              "calories": 230,
+              "proteinGrams": 5.5,
+              "carbsGrams": 31.2,
+              "fatGrams": 9.1
             }
           ]
         }
         """
 
+        if !ocrSummary.promptReference.isEmpty {
+            userPrompt += "\n\n\(ocrSummary.promptReference)"
+        }
+
         let trimmedHint = extraHint.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedHint.isEmpty {
-            userPrompt += "\n用户补充说明（请严格纳入估算）：\(trimmedHint)"
+            userPrompt += "\n\n用户补充说明（请严格优先采纳）：\(trimmedHint)"
         }
 
         let payload: [String: Any] = [
             "model": visionConfig.modelName,
-            "temperature": 0.2,
+            "temperature": 0.15,
             "max_tokens": 2400,
             "messages": [
                 [
                     "role": "system",
-                    "content": "你是严谨的注册营养师与食物视觉估算助手。请直接输出合法 JSON 对象，无需冗长解释。"
+                    "content": "你是严谨的注册营养师与食品标签核验助手。严格区分千卡(kcal)与千焦(kJ)、每100g与实际食用量，确保三大营养素热值自洽，直接输出合法 JSON 对象。"
                 ],
                 [
                     "role": "user",
@@ -332,8 +377,9 @@ enum AIVisionService {
             isVision: true
         )
 
+        let parsed: MealAnalysisResult
         do {
-            return try parseMealAnalysis(from: result.content)
+            parsed = try parseMealAnalysis(from: result.content)
         } catch {
             // If output was truncated by length limit, retry once with a larger token budget.
             if result.finishReason == "length" {
@@ -345,28 +391,34 @@ enum AIVisionService {
                     isVision: true,
                     forceBudgetOverride: 4096
                 )
-                return try parseMealAnalysis(from: retryResult.content)
+                parsed = try parseMealAnalysis(from: retryResult.content)
+            } else if !result.reasoningContent.isEmpty,
+                      let recovered = try? parseMealAnalysis(from: result.reasoningContent) {
+                parsed = recovered
+            } else {
+                throw error
             }
-            // Fallback: check reasoningContent if model placed the JSON there.
-            if !result.reasoningContent.isEmpty,
-               let recovered = try? parseMealAnalysis(from: result.reasoningContent) {
-                return recovered
-            }
-            throw error
         }
+
+        NornirLogStore.shared.info(
+            .ai,
+            "拍餐识图完成 title=\(parsed.title) kcal=\(Int(parsed.totalCalories.rounded())) P=\(Int(parsed.totalProtein.rounded()))g C=\(Int(parsed.totalCarbs.rounded()))g F=\(Int(parsed.totalFat.rounded()))g items=\(parsed.items.count)"
+        )
+        return parsed
     }
 
     static func analyzeNutritionLabelPhoto(
         imageData: Data,
         barcode: String = "",
+        ocrText: String = "",
         config: AIConfigurationSnapshot
     ) async throws -> MealAnalysisResult {
         var hint = "这是一张包装食品/饮品的营养成分表或包装照片。"
         if !barcode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             hint += "商品条码：\(barcode)。"
         }
-        hint += "请严格读取包装印刷的「营养成分表」与「净含量」：能量为千焦(kJ)时必须按 1 kcal = 4.184 kJ 换算为千卡；若看到净含量请换算为整瓶/整袋总量并在 confidenceNote 写明换算公式；未检出或标注 0 的项目必须输出 0，严禁凭空编造数值。"
-        return try await analyzeMealPhoto(imageData: imageData, extraHint: hint, config: config)
+        hint += "请严格读取包装印刷的「营养成分表」与「净含量」：能量为千焦(kJ)时必须按 1 kcal = 4.184 kJ 换算为千卡；若看到净含量请换算为整瓶/整袋（或明确标注单小包克重时的单份）总量并在 confidenceNote 写明换算公式；未检出或标注 0 的项目必须输出 0，严禁凭空编造数值。"
+        return try await analyzeMealPhoto(imageData: imageData, extraHint: hint, ocrText: ocrText, config: config)
     }
 
     static func analyzeBodyFatPhoto(
@@ -470,8 +522,14 @@ enum AIVisionService {
     ) async throws -> ParsedExpense {
         guard config.isConfigured else { throw AIVisionError.missingConfiguration }
 
+        let langDirective = L10n.currentLanguage.aiResponseInstruction
         let prompt = """
+        \(langDirective)
         从以下支付截图 OCR 文本、扣款短信或语音文本中提取消费记账信息。
+        重要规则：
+        - 凡是消费、支出、扣款、扣费、付款、支付成功、代扣、刷卡、转出或金额带负号（-）的记录，isIncome 必须为 false（支出）。
+        - 仅当文本明确表示工资、收入、收款成功、转入、已全额退款/退款到账时，isIncome 才为 true（收入）。
+        - 忽略支付页面底部的干扰按钮或活动文案（如“申请退款”“笔笔返现”“积分到账”“收款方”“零钱通转入”），不要据此误判为收入。
         直接返回一个纯 JSON 对象（不要 markdown）：
         {
           "amount": 19.9,
@@ -502,6 +560,86 @@ enum AIVisionService {
             isVision: false
         )
         return try parseExpenseResult(from: result.content, rawSnippet: String(rawText.prefix(240)))
+    }
+
+    /// Multimodal Vision + OCR payment screenshot parser (WeChat Pay / Alipay / Apple Pay / Receipts).
+    /// Falls back cleanly to text-only `extractExpenseFromText` if the configured model does not accept images.
+    static func extractExpenseFromScreenshot(
+        imageData: Data,
+        ocrText: String,
+        config: AIConfigurationSnapshot
+    ) async throws -> ParsedExpense {
+        let visionConfig = config.forVision()
+        guard visionConfig.isConfigured else { throw AIVisionError.missingConfiguration }
+        let trimmedOCR = ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let preparedData: Data = {
+            if let img = UIImage(data: imageData) {
+                return compressPhoto(img, maxDimension: 1280, quality: 0.78) ?? imageData
+            }
+            return imageData
+        }()
+        let base64 = preparedData.base64EncodedString()
+
+        let ocrBlock = trimmedOCR.isEmpty ? "" : "\n\n【设备离线 OCR 辅助文本（仅供参考，请以截图主视觉为准）】\n\(String(trimmedOCR.prefix(1200)))"
+        let langDirective = L10n.currentLanguage.aiResponseInstruction
+        let prompt = """
+        \(langDirective)
+        请结合这张支付截图（微信支付、支付宝、Apple Pay、银行账单或购物小票）提取核心交易信息。
+        严格规则：
+        1. 重点看页面中央的主金额（通常字号最大、带 - 或 + 号），忽略页面底部的干扰按钮、活动、余额、积分、优惠券（如「申请退款」「笔笔返现」「金币/积分到账」「收款方」「零钱通转入」）。
+        2. 凡是付款、消费、支出、扣款、支付成功、向商户转账或主金额带负号（-），isIncome 必须为 false。
+        3. 仅当页面明确为「收款成功」「收到转账」「已全额退款/退款已到账」「工资入账」或主金额明确带正号（+）时，isIncome 才为 true。
+        4. merchant 提取真实商户或对方简称（不要写「微信支付」「支付成功」「付款方式」等系统词）。
+        直接返回纯 JSON（不要 markdown）：
+        {
+          "amount": 27.50,
+          "isIncome": false,
+          "merchant": "瑞幸咖啡",
+          "category": "dining|transport|groceries|shopping|fitness|entertainment|housing|health|income|other",
+          "note": "简短备注（可为空）"
+        }\(ocrBlock)
+        """
+
+        let payload: [String: Any] = [
+            "model": visionConfig.modelName,
+            "temperature": 0.0,
+            "max_tokens": 1024,
+            "messages": [
+                ["role": "system", "content": "你是精准的支付截图财务解析器，严格区分消费支出与真实收入，只返回合法 JSON。"],
+                [
+                    "role": "user",
+                    "content": [
+                        ["type": "text", "text": prompt],
+                        ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(base64)"]]
+                    ]
+                ]
+            ]
+        ]
+
+        do {
+            let result = try await executeChatWithCompatibilityRetry(
+                payload: payload,
+                config: visionConfig,
+                maxTokens: 1024,
+                expectJSON: true,
+                isVision: true
+            )
+            var parsed = try parseExpenseResult(from: result.content, rawSnippet: String(trimmedOCR.prefix(240)))
+            if !trimmedOCR.isEmpty {
+                parsed.source = ExpenseParserService.detectSource(in: trimmedOCR)
+            } else {
+                parsed.source = .screenshot
+            }
+            return parsed
+        } catch {
+            if !trimmedOCR.isEmpty {
+                var fallback = try await extractExpenseFromText(trimmedOCR, config: config)
+                fallback.source = ExpenseParserService.detectSource(in: trimmedOCR)
+                return fallback
+            }
+            throw error
+        }
     }
 
     // MARK: - OpenAI-Compatible Transport (Shared Chat, Vision & Function Calling)
@@ -875,18 +1013,78 @@ enum AIVisionService {
             throw AIVisionError.invalidJSON(rawText)
         }
 
+        let topUnitRaw = (stringVal(dict["energyUnit"]) ?? stringVal(dict["energy_unit"]) ?? "").lowercased()
+        let topUnitIsKj = topUnitRaw.contains("kj") || topUnitRaw.contains("千焦")
+
         let rawItems = (dict["items"] as? [[String: Any]])
             ?? (dict["foods"] as? [[String: Any]])
             ?? (dict["dishes"] as? [[String: Any]])
             ?? []
 
+        var didAutoFixKj = false
+        var didReconcileMacros = false
+
+        func sanitizeCalories(
+            name: String,
+            rawCalories: Double,
+            rawCaloriesString: String?,
+            itemUnitIsKj: Bool,
+            protein: Double,
+            carbs: Double,
+            fat: Double
+        ) -> Double {
+            var cal = max(0, rawCalories)
+            let strLower = (rawCaloriesString ?? "").lowercased()
+            let explicitKj = itemUnitIsKj || topUnitIsKj || strLower.contains("kj") || strLower.contains("千焦")
+            if explicitKj && cal > 0 {
+                cal = (cal / kjPerKcal).rounded()
+                didAutoFixKj = true
+            }
+
+            let macroKcal = protein * 4.0 + carbs * 4.0 + fat * 9.0
+            if cal <= 0 && macroKcal >= 10 {
+                return macroKcal.rounded()
+            }
+
+            // Detect classic kJ-written-as-kcal mistake (~4.184x Atwater macro sum)
+            if macroKcal >= 25 && cal > 0 {
+                let ratio = cal / macroKcal
+                if ratio >= 3.5 && ratio <= 4.8 {
+                    let converted = (cal / kjPerKcal).rounded()
+                    NornirLogStore.shared.warn(.ai, "检测到餐食热量疑似误报千焦(\(Int(cal)))，已自动换算为 \(Int(converted)) kcal (\(name))")
+                    didAutoFixKj = true
+                    return converted
+                }
+                // Reconcile glaring >1.85x or <0.52x mismatch against Atwater sum (skipping alcoholic beverages)
+                if !isAlcoholicFood(name) && (ratio > 1.85 || ratio < 0.52) {
+                    let reconciled = macroKcal.rounded()
+                    NornirLogStore.shared.warn(.ai, "餐食热量(\(Int(cal)))与营养素热值(\(Int(reconciled)))偏差过大，已自洽校准 (\(name))")
+                    didReconcileMacros = true
+                    return reconciled
+                }
+            }
+            return cal
+        }
+
         var parsedItems: [MealFoodItem] = rawItems.compactMap { item in
             let name = (stringVal(item["name"]) ?? stringVal(item["food"]) ?? stringVal(item["title"]) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let grams = max(1, Int((numberVal(item["estimatedGrams"]) ?? numberVal(item["estimated_grams"]) ?? numberVal(item["grams"]) ?? numberVal(item["weight_g"]) ?? 100).rounded()))
-            let calories = max(0, numberVal(item["calories"]) ?? numberVal(item["kcal"]) ?? numberVal(item["energy_kcal"]) ?? 0)
+            let itemUnitRaw = (stringVal(item["energyUnit"]) ?? stringVal(item["energy_unit"]) ?? "").lowercased()
+            let itemUnitIsKj = itemUnitRaw.contains("kj") || itemUnitRaw.contains("千焦")
+            let rawCalAny = item["calories"] ?? item["kcal"] ?? item["energy_kcal"] ?? item["energy"]
+            let rawCalories = max(0, numberVal(rawCalAny) ?? 0)
             let protein = max(0, numberVal(item["proteinGrams"]) ?? numberVal(item["protein_grams"]) ?? numberVal(item["protein"]) ?? 0)
             let carbs = max(0, numberVal(item["carbsGrams"]) ?? numberVal(item["carbs_grams"]) ?? numberVal(item["carbs"]) ?? numberVal(item["carbohydrates"]) ?? 0)
             let fat = max(0, numberVal(item["fatGrams"]) ?? numberVal(item["fat_grams"]) ?? numberVal(item["fat"]) ?? 0)
+            let calories = sanitizeCalories(
+                name: name.isEmpty ? "餐食条目" : name,
+                rawCalories: rawCalories,
+                rawCaloriesString: rawCalAny as? String,
+                itemUnitIsKj: itemUnitIsKj,
+                protein: protein,
+                carbs: carbs,
+                fat: fat
+            )
 
             guard !name.isEmpty || calories > 0 else { return nil }
             return MealFoodItem(
@@ -904,16 +1102,30 @@ enum AIVisionService {
 
         // Fallback if model returned top-level calories without an items array
         if parsedItems.isEmpty {
-            let topCal = max(0, numberVal(dict["calories"]) ?? numberVal(dict["totalCalories"]) ?? numberVal(dict["total_calories"]) ?? numberVal(dict["kcal"]) ?? 0)
+            let rawTopCalAny = dict["calories"] ?? dict["totalCalories"] ?? dict["total_calories"] ?? dict["kcal"] ?? dict["energy"]
+            let rawTopCal = max(0, numberVal(rawTopCalAny) ?? 0)
+            let topProtein = max(0, numberVal(dict["proteinGrams"]) ?? numberVal(dict["protein"]) ?? 0)
+            let topCarbs = max(0, numberVal(dict["carbsGrams"]) ?? numberVal(dict["carbs"]) ?? 0)
+            let topFat = max(0, numberVal(dict["fatGrams"]) ?? numberVal(dict["fat"]) ?? 0)
+            let topName = rawTitle.isEmpty ? "餐食记录" : rawTitle
+            let topCal = sanitizeCalories(
+                name: topName,
+                rawCalories: rawTopCal,
+                rawCaloriesString: rawTopCalAny as? String,
+                itemUnitIsKj: topUnitIsKj,
+                protein: topProtein,
+                carbs: topCarbs,
+                fat: topFat
+            )
             if topCal > 0 {
                 parsedItems = [
                     MealFoodItem(
-                        name: rawTitle.isEmpty ? "餐食记录" : rawTitle,
+                        name: topName,
                         estimatedGrams: max(1, Int((numberVal(dict["estimatedGrams"]) ?? numberVal(dict["grams"]) ?? 250).rounded())),
                         calories: topCal,
-                        proteinGrams: max(0, numberVal(dict["proteinGrams"]) ?? numberVal(dict["protein"]) ?? 0),
-                        carbsGrams: max(0, numberVal(dict["carbsGrams"]) ?? numberVal(dict["carbs"]) ?? 0),
-                        fatGrams: max(0, numberVal(dict["fatGrams"]) ?? numberVal(dict["fat"]) ?? 0)
+                        proteinGrams: topProtein,
+                        carbsGrams: topCarbs,
+                        fatGrams: topFat
                     )
                 ]
             }
@@ -927,7 +1139,12 @@ enum AIVisionService {
             ? rawTitle
             : parsedItems.prefix(2).map(\.name).joined(separator: "、")
         let summary = (stringVal(dict["summary"]) ?? stringVal(dict["comment"]) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let confidence = (stringVal(dict["confidenceNote"]) ?? stringVal(dict["confidence_note"]) ?? "按照片常规份量估算").trimmingCharacters(in: .whitespacesAndNewlines)
+        var confidence = (stringVal(dict["confidenceNote"]) ?? stringVal(dict["confidence_note"]) ?? "按照片常规份量估算").trimmingCharacters(in: .whitespacesAndNewlines)
+        if didAutoFixKj && !confidence.contains("千焦") {
+            confidence += "（已自动将千焦换算为千卡）"
+        } else if didReconcileMacros && !confidence.contains("校准") {
+            confidence += "（已按三大营养素热值自洽校准）"
+        }
 
         return MealAnalysisResult(
             title: finalTitle,
@@ -935,6 +1152,12 @@ enum AIVisionService {
             summary: summary,
             confidenceNote: confidence
         )
+    }
+
+    private static func isAlcoholicFood(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        let markers = ["啤酒", "红酒", "白酒", "葡萄酒", "清酒", "梅酒", "威士忌", "鸡尾酒", "米酒", "黄酒", "伏特加", "酒", "beer", "wine", "whisky", "whiskey", "vodka", "cocktail", "sake"]
+        return markers.contains { lower.contains($0) }
     }
 
     static func parseBodyFatAnalysis(from rawText: String, sex: BodySex) throws -> BodyFatAnalysisResult {
@@ -974,8 +1197,9 @@ enum AIVisionService {
             throw AIVisionError.invalidJSON(rawText)
         }
 
-        let category = ExpenseCategory(rawValue: stringVal(dict["category"]) ?? "other") ?? .other
-        let isIncome = (dict["isIncome"] as? Bool) ?? (dict["is_income"] as? Bool) ?? (category == .income)
+        let rawCategory = ExpenseCategory(rawValue: stringVal(dict["category"]) ?? "other") ?? .other
+        let isIncome = (dict["isIncome"] as? Bool) ?? (dict["is_income"] as? Bool) ?? (rawCategory == .income)
+        let category: ExpenseCategory = isIncome ? .income : (rawCategory == .income ? .other : rawCategory)
         let merchant = (stringVal(dict["merchant"]) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let note = (stringVal(dict["note"]) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -1021,8 +1245,8 @@ enum AIVisionService {
     }
 
     private static func ensureReasonableUploadJPEG(_ data: Data) -> Data {
-        // Re-compress only if raw data is unexpectedly huge (> 600 KB) or non-JPEG.
-        guard data.count > 600_000, let img = UIImage(data: data), let recompressed = compressPhoto(img) else {
+        // Re-compress only if raw data is unexpectedly huge (> 1.2 MB) so 1536px vision uploads keep label text crisp.
+        guard data.count > 1_200_000, let img = UIImage(data: data), let recompressed = compressPhotoForVision(img) else {
             return data
         }
         return recompressed
@@ -1060,5 +1284,209 @@ enum AIVisionService {
             }
         }
         return nil
+    }
+}
+
+// MARK: - On-Device Nutrition Label OCR Pre-Parser (Exact kJ -> kcal & Net Weight Math)
+
+struct NutritionLabelOCRSummary: Sendable, Equatable {
+    let rawText: String
+    let basisAmount: Double?
+    let basisIsPerServing: Bool
+    let netWeightAmount: Double?
+    let singleUnitAmount: Double?
+    let energyValue: Double?
+    let energyIsKj: Bool
+    let proteinPerBasis: Double?
+    let carbsPerBasis: Double?
+    let fatPerBasis: Double?
+
+    var hasNutritionTable: Bool {
+        energyValue != nil || (proteinPerBasis != nil && (carbsPerBasis != nil || fatPerBasis != nil))
+    }
+
+    var kcalPerBasis: Double? {
+        guard let energyValue else { return nil }
+        return energyIsKj ? (energyValue / 4.184) : energyValue
+    }
+
+    var promptReference: String {
+        let cleanRaw = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanRaw.isEmpty else { return "" }
+
+        var blocks: [String] = []
+        blocks.append("【本机高分辨率 OCR 识字结果（可用于看清包装商品名、净含量与营养成分表小字）】\n\(String(cleanRaw.prefix(600)))")
+
+        var mathLines: [String] = []
+        let basis = basisAmount ?? 100.0
+        let basisTag = basisIsPerServing ? "每份(\(cleanNum(basis))g/mL)" : "每\(cleanNum(basis))g/mL"
+
+        if let kcalBase = kcalPerBasis, let energyVal = energyValue {
+            var line = "• 营养表 \(basisTag) 能量：\(cleanNum(energyVal)) \(energyIsKj ? "kJ ÷ 4.184 = " : "kcal = ")\(Int(kcalBase.rounded())) kcal"
+            var macroParts: [String] = []
+            if let p = proteinPerBasis { macroParts.append("蛋白 \(cleanNum(p))g") }
+            if let c = carbsPerBasis { macroParts.append("碳水 \(cleanNum(c))g") }
+            if let f = fatPerBasis { macroParts.append("脂肪 \(cleanNum(f))g") }
+            if !macroParts.isEmpty { line += "（\(macroParts.joined(separator: " · "))）" }
+            mathLines.append(line)
+
+            if let single = singleUnitAmount, single > 0, abs(single - basis) > 0.5 {
+                let factor = single / basis
+                let scaledKcal = Int((kcalBase * factor).rounded())
+                mathLines.append("• 若食用单小份/单个(\(cleanNum(single))g/mL)：约 \(scaledKcal) kcal")
+            }
+            if let net = netWeightAmount, net > 0, abs(net - basis) > 0.5 {
+                let factor = net / basis
+                let scaledKcal = Int((kcalBase * factor).rounded())
+                var scaledMacros: [String] = []
+                if let p = proteinPerBasis { scaledMacros.append("蛋白 \(cleanNum(p * factor))g") }
+                if let c = carbsPerBasis { scaledMacros.append("碳水 \(cleanNum(c * factor))g") }
+                if let f = fatPerBasis { scaledMacros.append("脂肪 \(cleanNum(f * factor))g") }
+                let macroSuffix = scaledMacros.isEmpty ? "" : "（\(scaledMacros.joined(separator: " · "))）"
+                mathLines.append("• 若食用整包/整瓶净含量(\(cleanNum(net))g/mL)：约 \(scaledKcal) kcal\(macroSuffix)")
+            }
+        } else {
+            if let single = singleUnitAmount, single > 0 {
+                mathLines.append("• 检测到包装单小份规格：\(cleanNum(single))g/mL")
+            }
+            if let net = netWeightAmount, net > 0 {
+                mathLines.append("• 检测到包装总净含量：\(cleanNum(net))g/mL（请区分用户是否只吃单个还是整包）")
+            }
+        }
+
+        if !mathLines.isEmpty {
+            blocks.append("【本机精确核验换算参考（请严格核对，勿算错 kJ÷4.184 或错把每100g当整份）】\n" + mathLines.joined(separator: "\n"))
+        }
+
+        return blocks.joined(separator: "\n")
+    }
+
+    private func cleanNum(_ v: Double) -> String {
+        if abs(v.rounded() - v) < 0.05 { return "\(Int(v.rounded()))" }
+        return String(format: "%.1f", v)
+    }
+}
+
+enum NutritionLabelOCRParser {
+    static func parse(_ rawText: String) -> NutritionLabelOCRSummary {
+        let normalized = rawText
+            .replacingOccurrences(of: "：", with: ":")
+            .replacingOccurrences(of: "（", with: "(")
+            .replacingOccurrences(of: "）", with: ")")
+            .replacingOccurrences(of: "×", with: "x")
+            .replacingOccurrences(of: "*", with: "x")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !normalized.isEmpty else {
+            return NutritionLabelOCRSummary(
+                rawText: "",
+                basisAmount: nil,
+                basisIsPerServing: false,
+                netWeightAmount: nil,
+                singleUnitAmount: nil,
+                energyValue: nil,
+                energyIsKj: true,
+                proteinPerBasis: nil,
+                carbsPerBasis: nil,
+                fatPerBasis: nil
+            )
+        }
+
+        // 1. Detect nutrition table basis: 每100g/mL vs 每份(xxg/mL)
+        var basisAmount: Double? = nil
+        var basisIsPerServing = false
+        if let servingAmt = firstNumber(in: normalized, pattern: #"每份\s*\(?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:g|克|ml|mL|毫升)\)?"#) {
+            basisAmount = servingAmt
+            basisIsPerServing = true
+        } else if normalized.range(of: #"每\s*100\s*(?:g|克|ml|mL|毫升)"#, options: [.regularExpression, .caseInsensitive]) != nil {
+            basisAmount = 100.0
+            basisIsPerServing = false
+        }
+
+        // 2. Detect multi-pack single unit & total net weight (e.g. 净含量: 360g (60gx6) or 净含量 65克)
+        var singleUnitAmount: Double? = nil
+        var netWeightAmount: Double? = nil
+
+        if let multiMatch = firstMatchGroups(in: normalized, pattern: #"([0-9]+(?:\.[0-9]+)?)\s*(?:g|克|ml|mL|毫升)\s*[xX]\s*([0-9]{1,3})"#),
+           multiMatch.count >= 2,
+           let unitW = Double(multiMatch[0]),
+           let count = Double(multiMatch[1]),
+           unitW > 0, count >= 1 {
+            singleUnitAmount = unitW
+            netWeightAmount = unitW * count
+        }
+
+        if let explicitNet = firstNumber(in: normalized, pattern: #"(?:净含量|净重|规格|含量)\s*[:：]?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:g|克|ml|mL|毫升)"#) {
+            if explicitNet > 0 && explicitNet < 10_000 {
+                netWeightAmount = explicitNet
+            }
+        } else if let explicitKg = firstNumber(in: normalized, pattern: #"(?:净含量|净重|规格)\s*[:：]?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:kg|千克|升|L)\b"#) {
+            if explicitKg > 0 && explicitKg < 20 {
+                netWeightAmount = explicitKg * 1000.0
+            }
+        }
+
+        // 3. Detect Energy (prefer explicit kJ or kcal near 能量/热量)
+        var energyValue: Double? = nil
+        var energyIsKj = true
+
+        if let kjVal = firstNumber(in: normalized, pattern: #"(?:能量|Energy)\s*[^0-9\n]{0,8}([0-9]+(?:\.[0-9]+)?)\s*(?:kJ|千焦)"#) {
+            energyValue = kjVal
+            energyIsKj = true
+        } else if let kcalVal = firstNumber(in: normalized, pattern: #"(?:能量|热量|Energy|Calories)\s*[^0-9\n]{0,8}([0-9]+(?:\.[0-9]+)?)\s*(?:kcal|千卡|大卡)"#) {
+            energyValue = kcalVal
+            energyIsKj = false
+        } else if let standaloneKj = firstNumber(in: normalized, pattern: #"([0-9]{2,5}(?:\.[0-9]+)?)\s*(?:kJ|千焦)"#) {
+            energyValue = standaloneKj
+            energyIsKj = true
+        }
+
+        // 4. Detect Protein / Carbs / Fat
+        let protein = firstNumber(in: normalized, pattern: #"(?:蛋白质|Protein)\s*[^0-9\n]{0,8}([0-9]+(?:\.[0-9]+)?)\s*(?:g|克)"#)
+        let carbs = firstNumber(in: normalized, pattern: #"(?:碳水化合物|碳水|Carbohydrate[s]?)\s*[^0-9\n]{0,8}([0-9]+(?:\.[0-9]+)?)\s*(?:g|克)"#)
+        let fat = firstNumber(in: normalized, pattern: #"(?:脂肪|Fat)\s*[^0-9\n]{0,8}([0-9]+(?:\.[0-9]+)?)\s*(?:g|克)"#)
+
+        if basisAmount == nil && (energyValue != nil || protein != nil) {
+            basisAmount = 100.0
+        }
+
+        return NutritionLabelOCRSummary(
+            rawText: normalized,
+            basisAmount: basisAmount,
+            basisIsPerServing: basisIsPerServing,
+            netWeightAmount: netWeightAmount,
+            singleUnitAmount: singleUnitAmount,
+            energyValue: energyValue,
+            energyIsKj: energyIsKj,
+            proteinPerBasis: protein,
+            carbsPerBasis: carbs,
+            fatPerBasis: fat
+        )
+    }
+
+    private static func firstNumber(in text: String, pattern: String) -> Double? {
+        guard let groups = firstMatchGroups(in: text, pattern: pattern), let first = groups.first else {
+            return nil
+        }
+        return Double(first)
+    }
+
+    private static func firstMatchGroups(in text: String, pattern: String) -> [String]? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return nil
+        }
+        let ns = text as NSString
+        guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+              match.numberOfRanges > 1 else {
+            return nil
+        }
+        var result: [String] = []
+        for idx in 1..<match.numberOfRanges {
+            let range = match.range(at: idx)
+            if range.location != NSNotFound {
+                result.append(ns.substring(with: range))
+            }
+        }
+        return result
     }
 }

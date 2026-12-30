@@ -1,6 +1,9 @@
 # Nornir（诺伦）官方 Web 站点与安全上云指南
 
-本目录包含 Nornir（诺伦）采用 Apple 设计语言构建的官方介绍与下载站点，内置精简签名版 Android 安装包（`downloads/Nornir-Android-v1.0.0.apk`，`31.8 MB`）及 iOS「App Store 等待上架 ing」毛玻璃弹窗。
+本目录包含 Nornir（诺伦）采用 Apple 设计语言构建的官方介绍与下载站点（已绑定自定义域名 `https://nornir-app.cloud.run`，对应 Cloud Run 服务 `nornir-web` / 项目 `proud-alpha-43zd3` / 区域 `us-east1`），内置：
+- **44 秒 1080p 官方宣传片**（`assets/nornir-promo.mp4` + WWDC 分屏封面 `assets/nornir-promo-poster.jpg`，`preload="metadata"` 省流 + HTTP `206` 分段播放 + 7 章节快速跳转）；
+- **中英双语隐私政策与技术支持页**（`privacy.html` / `/privacy` 与 `support.html` / `/support`，供 App Store Connect 与 Google Play 直接引用）；
+- **精简签名版 Android 安装包**（`downloads/Nornir-Android-v1.0.0.apk`，`31.6 MB`）及 iOS TestFlight 公开测试链接（`https://testflight.apple.com/join/u5xUnBT6`）与 App Store 弹窗。
 
 ## 一、如何一键部署到 Google Cloud（Antigravity 远程 Agent 免绑卡方案）
 

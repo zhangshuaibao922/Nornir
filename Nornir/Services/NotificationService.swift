@@ -7,6 +7,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
 
     static let expenseCategoryID = "NORNIR_AUTO_EXPENSE"
     static let undoExpenseActionID = "NORNIR_UNDO_EXPENSE"
+    static let flipExpenseSignActionID = "NORNIR_FLIP_EXPENSE_SIGN"
 
     private override init() {
         super.init()
@@ -16,6 +17,11 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
         let center = UNUserNotificationCenter.current()
         center.delegate = self
 
+        let flipAction = UNNotificationAction(
+            identifier: Self.flipExpenseSignActionID,
+            title: "切换收入/支出",
+            options: []
+        )
         let undoAction = UNNotificationAction(
             identifier: Self.undoExpenseActionID,
             title: "撤销这笔记录",
@@ -23,7 +29,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
         )
         let category = UNNotificationCategory(
             identifier: Self.expenseCategoryID,
-            actions: [undoAction],
+            actions: [flipAction, undoAction],
             intentIdentifiers: []
         )
         center.setNotificationCategories([category])
@@ -36,14 +42,22 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
         _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
     }
 
-    func notifyAutoLoggedExpense(id: UUID, merchant: String, amount: Double, category: ExpenseCategory, isDuplicate: Bool) async {
+    func notifyAutoLoggedExpense(
+        id: UUID,
+        merchant: String,
+        amount: Double,
+        isIncome: Bool = false,
+        category: ExpenseCategory,
+        isDuplicate: Bool
+    ) async {
+        let sign = isIncome ? "+" : "-"
         let content = UNMutableNotificationContent()
         if isDuplicate {
             content.title = "检测到重复账单，已跳过"
-            content.body = "\(merchant) ¥\(String(format: "%.2f", amount))"
+            content.body = "\(merchant) \(sign)¥\(String(format: "%.2f", amount))"
         } else {
             content.title = "已自动记账 · \(category.title)"
-            content.body = "\(merchant)  ¥\(String(format: "%.2f", amount))"
+            content.body = "\(merchant)  \(sign)¥\(String(format: "%.2f", amount))"
             content.categoryIdentifier = Self.expenseCategoryID
             content.userInfo = ["expenseID": id.uuidString]
             content.sound = .default
@@ -65,12 +79,13 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
         [.banner, .sound]
     }
 
-    // Handle one-tap "撤销这笔记录" directly from notification
+    // Handle one-tap "撤销这笔记录" or "切换收入/支出" directly from notification
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        guard response.actionIdentifier == Self.undoExpenseActionID,
+        let actionId = response.actionIdentifier
+        guard (actionId == Self.undoExpenseActionID || actionId == Self.flipExpenseSignActionID),
               let idString = response.notification.request.content.userInfo["expenseID"] as? String,
               let uuid = UUID(uuidString: idString) else {
             return
@@ -78,10 +93,16 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
         await MainActor.run {
             let context = NornirModelContainer.shared.mainContext
             let descriptor = FetchDescriptor<ExpenseRecord>(predicate: #Predicate { $0.id == uuid })
-            if let record = try? context.fetch(descriptor).first {
+            guard let record = try? context.fetch(descriptor).first else { return }
+            if actionId == Self.undoExpenseActionID {
                 context.delete(record)
-                try? context.save()
+            } else if actionId == Self.flipExpenseSignActionID {
+                record.isIncome.toggle()
+                record.category = record.isIncome
+                    ? .income
+                    : ExpenseParserService.inferCategory(merchant: record.merchant, fullText: record.rawSnippet)
             }
+            try? context.save()
         }
     }
 }

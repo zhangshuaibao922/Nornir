@@ -1012,4 +1012,394 @@ struct NornirCoreTests {
         let google = extra?["google"] as? [String: Any]
         #expect(google?["thought_signature"] as? String == "sig_test_999")
     }
+
+    @Test("ExpenseParserService never misclassifies payment deductions as income (+) despite footer refund/cashback/arrival UI text")
+    func testExpenseDeductionSignNotFlippedByReceiptNoise() async {
+        // 1. WeChat Pay payment receipt with explicit minus sign AND footer "申请退款" / "金币已到账"
+        let wechatWithFooter = """
+        12:34
+        支付成功
+        微信支付有优惠 满10减2
+        瑞幸咖啡
+        -¥27.50
+        收款方 瑞幸咖啡
+        付款方式 微信支付 零钱(剩余¥320.50)
+        申请退款 · 联系商户退款
+        支付有礼 金币已到账
+        """
+        let wx = ExpenseParserService.parsePaymentText(wechatWithFooter)
+        #expect(wx != nil)
+        #expect(wx?.amount == 27.50)
+        #expect(wx?.isIncome == false)
+        #expect(wx?.category == .dining)
+
+        // 2. Alipay receipt without minus sign but with "付款成功" + "笔笔返现" + "余额宝转入" + "申请退款" + "蚂蚁积分+2"
+        let alipayWithPromo = """
+        付款成功
+        ¥38.50
+        收款方：滴滴出行
+        付款方式：花呗
+        申请退款
+        笔笔返现 · 蚂蚁积分+2 · 余额宝转入
+        """
+        let ali = ExpenseParserService.parsePaymentText(alipayWithPromo)
+        #expect(ali != nil)
+        #expect(ali?.amount == 38.50)
+        #expect(ali?.isIncome == false)
+        #expect(ali?.category == .transport)
+
+        // 3. WeChat Pay auto-debit notice ("扣费凭证") containing "收款商户" & "申请退款"
+        let autoDebit = """
+        扣费凭证
+        付款金额 ¥6.00
+        扣费服务 地铁乘车码
+        收款商户 深圳通
+        如非本人操作可申请退款
+        """
+        let debit = ExpenseParserService.parsePaymentText(autoDebit)
+        #expect(debit != nil)
+        #expect(debit?.amount == 6.0)
+        #expect(debit?.isIncome == false)
+
+        // 4. Bank debit SMS containing "消费已入账" and balance
+        let debitSMS = "【招商银行】您尾号8821的信用卡在瑞幸咖啡消费人民币27.50元，消费已入账，当前余额12500.00元。"
+        let smsParsed = await ExpenseParserService.parseBankDebitSMS(debitSMS, allowRemoteAIFallback: false)
+        #expect(smsParsed != nil)
+        #expect(smsParsed?.amount == 27.50)
+        #expect(smsParsed?.isIncome == false)
+
+        // 5. Genuine income and genuine completed refund STILL classify as income (+)
+        let realIncome = """
+        收款成功
+        +¥500.00
+        已存入零钱
+        """
+        let inc = ExpenseParserService.parsePaymentText(realIncome)
+        #expect(inc != nil)
+        #expect(inc?.amount == 500.0)
+        #expect(inc?.isIncome == true)
+
+        let realRefund = """
+        当前状态 已全额退款
+        -¥38.50
+        退款已到账
+        """
+        let ref = ExpenseParserService.parsePaymentText(realRefund)
+        #expect(ref != nil)
+        #expect(ref?.amount == 38.50)
+        #expect(ref?.isIncome == true)
+    }
+
+    @Test("NutritionLabelOCRParser computes exact kJ->kcal & net-weight scaling and parseMealAnalysis auto-corrects kJ mistakes")
+    func testMealOCRLabelMathAndKJAutoCorrection() throws {
+        // 1. Chinese packaged bread nutrition label: 1480 kJ/100g, net weight 65g -> 354 kcal/100g, 230 kcal whole piece
+        let ocr = """
+        高钙水牛乳豆乳餐包
+        净含量：65g
+        营养成分表
+        项目 每100克(g) NRV%
+        能量 1480 千焦(kJ) 18%
+        蛋白质 8.5克 14%
+        脂肪 14.0克 23%
+        碳水化合物 48.0克 16%
+        """
+        let summary = NutritionLabelOCRParser.parse(ocr)
+        #expect(summary.hasNutritionTable == true)
+        #expect(summary.energyValue == 1480)
+        #expect(summary.energyIsKj == true)
+        #expect(summary.netWeightAmount == 65)
+        #expect(summary.basisAmount == 100)
+        #expect(summary.promptReference.contains("354 kcal"))
+        #expect(summary.promptReference.contains("230 kcal"))
+
+        // 2. Multi-pack detection: 60g×6 -> single unit 60g, total 360g
+        let multiPack = NutritionLabelOCRParser.parse("豆乳餐包 净含量 360g (60g×6) 每100g 能量 1500kJ")
+        #expect(multiPack.singleUnitAmount == 60)
+        #expect(multiPack.netWeightAmount == 360)
+
+        // 3. parseMealAnalysis detects kJ mistakenly placed in calories field (1155 vs ~275 kcal from macros)
+        let kjBugJSON = """
+        {
+          "title": "高钙水牛乳豆乳餐包",
+          "summary": "奶香浓郁",
+          "confidenceNote": "按100g估算",
+          "items": [
+            {
+              "name": "高钙水牛乳豆乳餐包",
+              "estimatedGrams": 100,
+              "calories": 1155,
+              "proteinGrams": 8,
+              "carbsGrams": 46,
+              "fatGrams": 6.5
+            }
+          ]
+        }
+        """
+        let fixed = try AIVisionService.parseMealAnalysis(from: kjBugJSON)
+        #expect(fixed.totalCalories == 276)
+        #expect(fixed.confidenceNote.contains("千焦"))
+
+        // 4. Explicit energyUnit = kJ converts cleanly
+        let explicitKjJSON = """
+        {
+          "title": "燕麦牛奶",
+          "energyUnit": "kJ",
+          "items": [{"name": "燕麦牛奶", "estimatedGrams": 250, "calories": 628, "proteinGrams": 8, "carbsGrams": 18, "fatGrams": 5}]
+        }
+        """
+        let fixedUnit = try AIVisionService.parseMealAnalysis(from: explicitKjJSON)
+        #expect(fixedUnit.totalCalories == 150)
+
+        // 5. Alcoholic beverage preserves alcohol kcal (not stripped by macro sum)
+        let beerJSON = """
+        {
+          "title": "精酿啤酒",
+          "items": [{"name": "精酿啤酒", "estimatedGrams": 500, "calories": 220, "proteinGrams": 2, "carbsGrams": 15, "fatGrams": 0}]
+        }
+        """
+        let beer = try AIVisionService.parseMealAnalysis(from: beerJSON)
+        #expect(beer.totalCalories == 220)
+    }
+
+    @Test("Strict 5-gate bank transaction SMS parser handles both 扣款(-) and 加款(+) while blocking chat/personal/OTP/repayment/promo noise")
+    func testStrictBankTransactionSMSDebitAndCredit() {
+        // 1. Bank deductions (扣款 -)
+        let cmbDebit = ExpenseParserService.parseBankTransactionSMS(
+            "【招商银行】您账户8821于12月30日18:20在瑞幸咖啡消费人民币27.50元，当前余额12500.00元。",
+            senderTitle: "95555"
+        )
+        #expect(cmbDebit != nil)
+        #expect(cmbDebit?.amount == 27.50)
+        #expect(cmbDebit?.isIncome == false)
+        #expect(cmbDebit?.merchant == "瑞幸咖啡")
+        #expect(cmbDebit?.category == .dining)
+
+        let timestampOnlyDebit = ExpenseParserService.parseBankTransactionSMS(
+            "【招商银行】您账户8821于12月30日18:20消费人民币27.50元，当前余额12500.00元。",
+            senderTitle: "95555"
+        )
+        #expect(timestampOnlyDebit != nil)
+        #expect(timestampOnlyDebit?.amount == 27.50)
+        #expect(timestampOnlyDebit?.isIncome == false)
+        #expect(timestampOnlyDebit?.merchant == "招商银行扣款")
+
+        let abcNeg = ExpenseParserService.parseBankTransactionSMS(
+            "【农业银行】您尾号4321账户12月30日14:30完成微信支付交易人民币-80.00，余额1234.56。"
+        )
+        #expect(abcNeg != nil)
+        #expect(abcNeg?.amount == 80.0)
+        #expect(abcNeg?.isIncome == false)
+
+        // 2. Bank credits / salary / transfer-in / refund (加款 +)
+        let salary = ExpenseParserService.parseBankTransactionSMS(
+            "【招商银行】您账户8821于12月30日10:00工资入账人民币15000.00元，当前余额27500.00元。"
+        )
+        #expect(salary != nil)
+        #expect(salary?.amount == 15000.0)
+        #expect(salary?.isIncome == true)
+        #expect(salary?.category == .income)
+
+        let transferIn = ExpenseParserService.parseBankTransactionSMS(
+            "【工商银行】您尾号1234卡12月30日15:20转入(支付宝提现)2000.00元，余额11800.00元。"
+        )
+        #expect(transferIn != nil)
+        #expect(transferIn?.amount == 2000.0)
+        #expect(transferIn?.isIncome == true)
+        #expect(transferIn?.merchant == "支付宝提现")
+
+        let refund = ExpenseParserService.parseBankTransactionSMS(
+            "【建设银行】您尾号5566信用卡消费退款人民币38.50元，已退回账户。"
+        )
+        #expect(refund != nil)
+        #expect(refund?.amount == 38.50)
+        #expect(refund?.isIncome == true)
+
+        // 3. Chat, personal texts, OTPs with amounts, repayments, failed debits, promos, telecom, points MUST ALL BE REJECTED
+        let blockedSamples: [(String, String)] = [
+            ("张三", "昨天买蛋白粉消费80"),
+            ("13800138000", "昨晚吃饭消费80元，转我一下"),
+            ("95555", "【招商银行】动态码 123456，您正在进行消费人民币100.00元支付验证，请勿告知他人。"),
+            ("95555", "【招商银行】您尾号8821信用卡还款人民币3200.00元已入账。"),
+            ("95555", "【招商银行】您12月账单已出，本期应还款人民币3200.00元。"),
+            ("95588", "【工商银行】您尾号1234卡余额不足，扣款80.00元失败。"),
+            ("95555", "【招商银行】消费满100元最高返现80元，退订回TD。"),
+            ("10086", "【中国移动】您本月已消费流量80MB，剩余20GB。"),
+            ("95555", "【招商银行】您尾号8821信用卡积分增加80分，当前积分2800。")
+        ]
+        for (sender, body) in blockedSamples {
+            #expect(
+                ExpenseParserService.parseBankTransactionSMS(body, senderTitle: sender) == nil,
+                "Expected non-transaction SMS to be rejected: \(body)"
+            )
+        }
+    }
+
+    @Test("Equipment-aware cardio specs use 阻尼 for elliptical and WorkoutCalorieEstimator computes accurate burn for Meals link")
+    func testCardioEquipmentSpecAndCalorieEstimator() {
+        // 1. Elliptical uses 阻尼 (resistance), NEVER incline or speed
+        let ellipticalSpec = CardioEquipmentSpec.resolve(equipmentKey: "eq-elliptical", equipmentName: "椭圆机")
+        let ellipticalKinds = ellipticalSpec.fields.map(\.kind)
+        #expect(ellipticalKinds == [.resistance, .distance, .calories])
+        #expect(ellipticalSpec.fields.first?.shortLabel == "阻尼 档")
+        #expect(!ellipticalKinds.contains(.incline))
+        #expect(!ellipticalKinds.contains(.speed))
+
+        // 2. StairMaster uses 速度档 + 消耗, NEVER incline
+        let stairSpec = CardioEquipmentSpec.resolve(equipmentKey: "eq-stairmaster", equipmentName: "爬楼机")
+        #expect(stairSpec.fields.map(\.kind) == [.resistance, .calories])
+
+        // 3. Treadmill keeps 坡度 + 速度 + 距离 + 消耗
+        let treadmillSpec = CardioEquipmentSpec.resolve(equipmentKey: "eq-treadmill", equipmentName: "跑步机")
+        #expect(treadmillSpec.fields.map(\.kind) == [.incline, .speed, .distance, .calories])
+
+        // 4. Elliptical cardioMetricsTags prints "阻尼 8 档"
+        let ellipticalLog = WorkoutSetLog(
+            equipmentKey: "eq-elliptical",
+            equipmentNameSnapshot: "椭圆机",
+            categoryKeySnapshot: "cat-cardio",
+            phase: .cardio,
+            weight: 30,
+            unit: "min",
+            reps: 1,
+            resistanceLevel: 8
+        )
+        #expect(ellipticalLog.cardioMetricsTags.contains("阻尼 8 档"))
+
+        // 5. Realistic MET & ACSM calorie burn math
+        let ellipDefault = WorkoutCalorieEstimator.estimateCardioCalories(
+            equipmentKey: "eq-elliptical",
+            equipmentName: "椭圆机",
+            durationMinutes: 30,
+            bodyWeightKg: 70
+        )
+        let ellipLevel8 = WorkoutCalorieEstimator.estimateCardioCalories(
+            equipmentKey: "eq-elliptical",
+            equipmentName: "椭圆机",
+            durationMinutes: 30,
+            bodyWeightKg: 70,
+            resistanceLevel: 8
+        )
+        let ellipLevel12 = WorkoutCalorieEstimator.estimateCardioCalories(
+            equipmentKey: "eq-elliptical",
+            equipmentName: "椭圆机",
+            durationMinutes: 30,
+            bodyWeightKg: 70,
+            resistanceLevel: 12
+        )
+        #expect(ellipDefault == 193)
+        #expect(ellipLevel8 == 225)
+        #expect(ellipLevel12 > ellipLevel8)
+
+        let treadmillIncline = WorkoutCalorieEstimator.estimateCardioCalories(
+            equipmentKey: "eq-treadmill",
+            equipmentName: "跑步机",
+            durationMinutes: 30,
+            bodyWeightKg: 70,
+            inclinePercent: 12,
+            speedKmh: 4.5
+        )
+        #expect(treadmillIncline >= 265 && treadmillIncline <= 280)
+
+        // 6. Daily burn summary combines explicit cardio, auto-estimated cardio (caloriesBurned == 0), and clamped strength sets
+        let session = WorkoutSession(dayKey: "2026-12-30", title: "有氧 + 力量", status: .completed, durationSeconds: 5 * 3600)
+        let cardioAuto = WorkoutSetLog(
+            equipmentKey: "eq-elliptical",
+            equipmentNameSnapshot: "椭圆机",
+            categoryKeySnapshot: "cat-cardio",
+            phase: .cardio,
+            weight: 30,
+            unit: "min",
+            reps: 1,
+            sessionId: session.id,
+            resistanceLevel: 8,
+            caloriesBurned: 0
+        )
+        let stairExplicit = WorkoutSetLog(
+            equipmentKey: "eq-stairmaster",
+            equipmentNameSnapshot: "爬楼机",
+            categoryKeySnapshot: "cat-cardio",
+            phase: .cardio,
+            weight: 20,
+            unit: "min",
+            reps: 1,
+            sessionId: session.id,
+            caloriesBurned: 210
+        )
+        let strengthSets = (1...4).map { idx in
+            WorkoutSetLog(
+                equipmentKey: "eq-bench-press",
+                equipmentNameSnapshot: "杠铃卧推",
+                categoryKeySnapshot: "cat-chest",
+                phase: .strength,
+                setIndex: idx,
+                weight: 60,
+                unit: "kg",
+                reps: 10,
+                sessionId: session.id
+            )
+        }
+        let summary = WorkoutCalorieEstimator.dailyBurnSummary(
+            logs: [cardioAuto, stairExplicit] + strengthSets,
+            sessions: [session],
+            bodyWeightKg: 70
+        )
+        #expect(summary.hasWorkout)
+        #expect(summary.cardioKcal == 435) // 225 (auto elliptical lvl 8) + 210 (explicit stairmaster)
+        // 4 bench sets (60kg x 10 @ 70kg) clamped cleanly despite 5-hour runaway session timer
+        #expect(summary.strengthKcal >= 45 && summary.strengthKcal <= 85)
+        #expect(summary.totalBurnedKcal == summary.cardioKcal + summary.strengthKcal)
+
+        // 7. All cardio machines & muscle-group strength METs work (rowing, spin bike, jump rope, legs > arms)
+        let rowingKcal = WorkoutCalorieEstimator.estimateCardioCalories(equipmentKey: "eq-rowing-erg", equipmentName: "风阻划船机", durationMinutes: 20, bodyWeightKg: 70, resistanceLevel: 6)
+        let bikeKcal = WorkoutCalorieEstimator.estimateCardioCalories(equipmentKey: "eq-spin-bike", equipmentName: "动感单车 / 健身车", durationMinutes: 30, bodyWeightKg: 70, resistanceLevel: 8)
+        let jumpRopeKcal = WorkoutCalorieEstimator.estimateCardioCalories(equipmentKey: "eq-jump-rope", equipmentName: "跳绳 / 自由有氧", durationMinutes: 15, bodyWeightKg: 70)
+        #expect(rowingKcal > 150)
+        #expect(bikeKcal > 200)
+        #expect(jumpRopeKcal > 140)
+
+        let legSet = WorkoutCalorieEstimator.estimateStrengthSetCalories(categoryKey: "cat-legs", equipmentName: "史密斯深蹲", weight: 80, unit: "kg", reps: 10, bodyWeightKg: 70)
+        let armSet = WorkoutCalorieEstimator.estimateStrengthSetCalories(categoryKey: "cat-arms", equipmentName: "牧师凳弯举机", weight: 15, unit: "kg", reps: 10, bodyWeightKg: 70)
+        #expect(legSet > armSet)
+    }
+
+    @Test("4-language localization (zh-Hans, zh-Hant, en, ja), equipment translation, currency, and global bank SMS")
+    func testFourLanguageLocalizationAndGlobalBankSMS() {
+        let prevLang = L10n.preferredLanguage
+        let prevCurr = L10n.preferredCurrency
+        defer { L10n.update(language: prevLang, currency: prevCurr) }
+
+        L10n.update(language: .en, currency: .usd)
+        #expect(L10n.t("训练") == "Train")
+        #expect(L10n.t("饮食") == "Meals")
+        #expect(L10n.t("账单") == "Spend")
+        #expect(L10n.equipmentName(key: "eq-elliptical", fallback: "椭圆机") == "Elliptical")
+        #expect(L10n.currencySymbol == "$")
+
+        L10n.update(language: .ja, currency: .jpy)
+        #expect(L10n.t("训练") == "トレ")
+        #expect(L10n.equipmentName(key: "eq-elliptical", fallback: "椭圆机") == "クロストレーナー")
+        #expect(L10n.currencySymbol == "¥")
+
+        L10n.update(language: .zhHant, currency: .twd)
+        #expect(L10n.t("训练") == "訓練")
+        #expect(L10n.equipmentName(key: "eq-elliptical", fallback: "椭圆机") == "橢圓機")
+        #expect(L10n.currencySymbol == "NT$")
+
+        // English & Japanese bank SMS parsing
+        let usBank = ExpenseParserService.parseBankTransactionSMS(
+            "Chase: Your card ending in 8821 was charged $18.50 at Starbucks.",
+            senderTitle: "Chase"
+        )
+        #expect(usBank != nil)
+        #expect(usBank?.amount == 18.50)
+        #expect(usBank?.isIncome == false)
+
+        let jpBank = ExpenseParserService.parseBankTransactionSMS(
+            "【三井住友カード】ご利用のお知らせ：カード末尾8821にて 1,280円 のご利用がありました。",
+            senderTitle: "SMBC"
+        )
+        #expect(jpBank != nil)
+        #expect(jpBank?.amount == 1280.0)
+        #expect(jpBank?.isIncome == false)
+    }
 }

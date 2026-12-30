@@ -206,18 +206,32 @@ enum DayKeyFormatter {
     }
 
     static func monthTitle(for date: Date) -> String {
+        let lang = L10n.currentLanguage
         let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "zh_CN")
-        fmt.dateFormat = "yyyy年M月"
+        fmt.locale = lang.locale
+        switch lang {
+        case .en, .system:
+            fmt.dateFormat = "MMM yyyy"
+        default:
+            fmt.dateFormat = "yyyy年M月"
+        }
         return fmt.string(from: date)
     }
 
     static func shortDateTitle(for date: Date) -> String {
-        if calendar.isDateInToday(date) { return "今天" }
-        if calendar.isDateInYesterday(date) { return "昨天" }
+        if calendar.isDateInToday(date) { return L10n.t("今天") }
+        if calendar.isDateInYesterday(date) { return L10n.t("昨天") }
+        let lang = L10n.currentLanguage
         let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "zh_CN")
-        fmt.dateFormat = "M月d日 EEEE"
+        fmt.locale = lang.locale
+        switch lang {
+        case .en, .system:
+            fmt.dateFormat = "EEE, MMM d"
+        case .ja:
+            fmt.dateFormat = "M月d日(EEE)"
+        default:
+            fmt.dateFormat = "M月d日 EEEE"
+        }
         return fmt.string(from: date)
     }
 
@@ -258,27 +272,47 @@ enum DayKeyFormatter {
     static func weekRangeFullLabel(for date: Date) -> String {
         let start = weekStartDate(for: date)
         let end = calendar.date(byAdding: .day, value: 6, to: start) ?? start
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "zh_CN")
-        fmt.dateFormat = "M月d日"
-        return "\(fmt.string(from: start)) — \(fmt.string(from: end))"
+        return "\(monthDayLabel(for: start)) — \(monthDayLabel(for: end))"
     }
 
     static func monthDayLabel(for date: Date) -> String {
+        let lang = L10n.currentLanguage
         let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "zh_CN")
-        fmt.dateFormat = "M月d日"
+        fmt.locale = lang.locale
+        switch lang {
+        case .en, .system:
+            fmt.dateFormat = "MMM d"
+        default:
+            fmt.dateFormat = "M月d日"
+        }
         return fmt.string(from: date)
     }
 
     static func weekdayShortLabel(for isoWeekday: Int) -> String {
-        let labels = ["一", "二", "三", "四", "五", "六", "日"]
-        guard isoWeekday >= 1 && isoWeekday <= 7 else { return "一" }
+        let labels: [String]
+        switch L10n.currentLanguage {
+        case .en, .system:
+            labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        case .ja:
+            labels = ["月", "火", "水", "木", "金", "土", "日"]
+        default:
+            labels = ["一", "二", "三", "四", "五", "六", "日"]
+        }
+        guard isoWeekday >= 1 && isoWeekday <= 7 else { return labels[0] }
         return labels[isoWeekday - 1]
     }
 
     static func weekdayFullLabel(for isoWeekday: Int) -> String {
-        "周\(weekdayShortLabel(for: isoWeekday))"
+        switch L10n.currentLanguage {
+        case .en, .system:
+            return weekdayShortLabel(for: isoWeekday)
+        case .ja:
+            return "\(weekdayShortLabel(for: isoWeekday))曜"
+        case .zhHant:
+            return "週\(weekdayShortLabel(for: isoWeekday))"
+        case .zhHans:
+            return "周\(weekdayShortLabel(for: isoWeekday))"
+        }
     }
 
     static func formatDurationMMSS(_ seconds: Int) -> String {

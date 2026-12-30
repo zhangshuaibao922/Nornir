@@ -35,9 +35,9 @@
    - 设置 →「诊断日志与分享」提供实时内存/磁盘占用监测、分类与错误筛选、一键分享脱敏 `.txt` 日志文件及一键清空；
    - 内存中采用固定 **300 条环形缓冲**（单条截断 512 字符，零 UI 重绘开销）；磁盘存放在 `Caches`（排除 iCloud 备份）并采用 **双文件 256 KB 轮转覆盖（硬盘总上限严格封顶 512 KB）** + 7 天过期自动清理 + 自动脱敏 API Key 与图片 Base64。
 
-7. **官方介绍与下载网站（Apple 设计语言 · Google Cloud Run 安全加固）**
-   - 位于 `website/`，采用 Apple.com 与 iOS 26 Liquid Glass 视觉语言，内置浅/深色自适应主题切换、实机 iPhone 截图三模块切换器、可现场试玩的 **小诺伦交互式桌面组件**、Android 精简签名版直链下载（`v1.0.0 · 31.8 MB`）及 iOS **「App Store 等待上架 ing」** 毛玻璃弹窗；
-   - 零第三方依赖 Node.js 静态服务（`website/server.mjs`）+ 非 root 容器 `Dockerfile`，内置防超额账单与防恶意攻击保护：防伪造 `X-Forwarded-For` 单 IP 滑窗限流、APK 10 分钟/小时/全局并发/每日总量熔断、爬虫/脚本 UA 拦截、`robots.txt` 禁止抓取 `/downloads/`、严格 CSP/HSTS/XFO 安全响应头与 Slowloris 超时防护，并支持 `APK_REDIRECT_URL` 零出站流量跳转；开箱适配 **Google Antigravity Remote Agent（免绑卡 Starter Tier `*.cloud.run`）**、Cloud Run 与 Firebase Hosting。
+7. **官方介绍与下载网站（Apple 设计语言 · 44 秒官方宣传片 · Google Cloud Run 安全加固）**
+   - 位于 `website/`（已上线至 `https://nornir-app.cloud.run`），采用 Apple.com 与 iOS 26 Liquid Glass 视觉语言，内置浅/深色自适应主题切换、**44 秒 1080p Apple 发布会风官方宣传片**（3D 液态玻璃折射开场 + 100% 真实 iOS 26 实机微距画面 + 7 章节快速跳转与 `preload="metadata"` 省流播放）、实机 iPhone 截图三模块切换器、可现场试玩的 **小诺伦交互式桌面组件**、中英双语 **隐私政策（`privacy.html`）与技术支持页（`support.html`）**、Android 精简签名版直链下载（`v1.0.0 · 31.6 MB`）及 iOS **「App Store 等待上架 ing」** 毛玻璃弹窗；
+   - 零第三方依赖 Node.js 静态服务（`website/server.mjs`）+ 非 root 容器 `Dockerfile`，支持 `.mp4` HTTP `206` 分段流式播放，内置防超额账单与防恶意攻击保护：防伪造 `X-Forwarded-For` 单 IP 滑窗限流、APK 10 分钟/小时/全局并发/每日总量熔断、爬虫/脚本 UA 拦截、`robots.txt` 禁止抓取 `/downloads/`、严格 CSP/HSTS/XFO 安全响应头与 Slowloris 超时防护，并支持 `APK_REDIRECT_URL` 零出站流量跳转；开箱适配 **Google Antigravity Remote Agent（免绑卡 Starter Tier `*.cloud.run`）**、Cloud Run 与 Firebase Hosting。
 
 ## 目录结构
 
@@ -51,6 +51,7 @@
 - `docs/USER-GUIDE.md` — iOS 零代码基础真机安装、自动记账配置、CloudKit 器械管理与 App Store 上架指南
 - `docs/TESTFLIGHT-GUIDE.md` — iOS TestFlight 4 步极简分发指南
 - `docs/ANDROID-PLAY-GUIDE.md` — Android 本地构建、单测、器械增量更新与 Google Play 上架合规指南
+- `docs/RELEASE-UPDATE-GUIDE.md` — 双端版本更新、安装包构建、官网同步、CloudKit 生产部署与商店提审操作手册（含 6 道强制用户确认闸门）
 
 ## 快速开始
 

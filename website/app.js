@@ -470,12 +470,64 @@
 
   document.querySelectorAll("[data-apk-download]").forEach((link) => {
     link.addEventListener("click", () => {
-      showToast("正在开始下载 Nornir-Android-v1.0.0.apk（31.8 MB）…");
+      showToast("正在开始下载 Nornir-Android-v1.0.0.apk（31.6 MB）…");
     });
   });
 
   /* ------------------------------------------------------------------------
-     7. Smooth Scroll Reveal Observer
+     7. Official Launch Film Cinema Overlay & Chapter Seeking
+     ------------------------------------------------------------------------ */
+  const promoVideo = document.getElementById("promo-video");
+  const playOverlay = document.getElementById("film-play-overlay");
+  const chapterBtns = Array.from(document.querySelectorAll(".chapter-pill"));
+  if (promoVideo) {
+    const syncOverlay = () => {
+      if (!playOverlay) return;
+      const shouldHide = !promoVideo.paused || promoVideo.currentTime > 0.1;
+      playOverlay.classList.toggle("is-hidden", shouldHide);
+    };
+
+    if (playOverlay) {
+      playOverlay.addEventListener("click", () => {
+        const p = promoVideo.play();
+        if (p && typeof p.catch === "function") p.catch(() => {});
+        syncOverlay();
+      });
+    }
+
+    promoVideo.addEventListener("play", syncOverlay);
+    promoVideo.addEventListener("ended", () => {
+      if (playOverlay) playOverlay.classList.remove("is-hidden");
+    });
+
+    if (chapterBtns.length > 0) {
+      const syncActiveChapter = () => {
+        const cur = promoVideo.currentTime || 0;
+        let activeBtn = chapterBtns[0];
+        for (const btn of chapterBtns) {
+          const sec = Number(btn.dataset.seek || 0);
+          if (cur >= sec - 0.15) activeBtn = btn;
+        }
+        chapterBtns.forEach((b) => b.classList.toggle("is-active", b === activeBtn));
+      };
+
+      chapterBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const sec = Number(btn.dataset.seek || 0);
+          promoVideo.currentTime = sec;
+          const p = promoVideo.play();
+          if (p && typeof p.catch === "function") p.catch(() => {});
+          syncOverlay();
+          syncActiveChapter();
+        });
+      });
+
+      promoVideo.addEventListener("timeupdate", syncActiveChapter);
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     8. Smooth Scroll Reveal Observer
      ------------------------------------------------------------------------ */
   const revealEls = document.querySelectorAll(".reveal");
   if (reducedMotion.matches || !("IntersectionObserver" in window)) {

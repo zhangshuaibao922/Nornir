@@ -37,6 +37,9 @@ data class EquipmentCategoryEntity(
 ) {
     val isStrengthCategory: Boolean
         get() = remoteKey != "cat-warmup" && remoteKey != "cat-cardio" && remoteKey != "cat-stretch"
+
+    val localizedName: String
+        get() = com.nornir.app.domain.L10n.categoryName(remoteKey, name)
 }
 
 @Serializable
@@ -63,7 +66,10 @@ data class GymEquipmentEntity(
     val isArchived: Boolean = false,
     val lastUsedAt: Long? = null,
     val updatedAt: Long = System.currentTimeMillis()
-)
+) {
+    val localizedName: String
+        get() = com.nornir.app.domain.L10n.equipmentName(remoteKey, name)
+}
 
 @Serializable
 @Entity(
@@ -115,13 +121,19 @@ data class WorkoutSetLogEntity(
     val durationMinutes: Double
         get() = if (unit == "min") weight.coerceAtLeast(0.0) else 0.0
 
+    val localizedEquipmentName: String
+        get() = com.nornir.app.domain.L10n.equipmentName(equipmentKey, equipmentNameSnapshot)
+
     val cardioMetricsTags: List<String>
-        get() = buildList {
-            if (inclinePercent > 0.0) add("坡度 ${cleanNumber(inclinePercent)}%")
-            if (speedKmh > 0.0) add("速度 ${cleanNumber(speedKmh)}")
-            if (resistanceLevel > 0) add("$resistanceLevel 档")
-            if (distanceKm > 0.0) add("${cleanNumber(distanceKm)} km")
-            if (caloriesBurned > 0.0) add("${caloriesBurned.roundToInt()} kcal")
+        get() {
+            val spec = com.nornir.app.domain.CardioEquipmentSpec.resolve(equipmentKey, equipmentNameSnapshot)
+            return buildList {
+                if (inclinePercent > 0.0) add("坡度 ${cleanNumber(inclinePercent)}%")
+                if (speedKmh > 0.0) add("速度 ${cleanNumber(speedKmh)}")
+                if (resistanceLevel > 0) add("${spec.resistanceTagPrefix}$resistanceLevel 档")
+                if (distanceKm > 0.0) add("${cleanNumber(distanceKm)} km")
+                if (caloriesBurned > 0.0) add("${caloriesBurned.roundToInt()} kcal")
+            }
         }
 
     val formattedWeight: String

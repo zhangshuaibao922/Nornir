@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nornir</string>
+    <string name="notification_listener_label">Nornir 銀行簡訊自動記帳</string>
+    <string name="qs_tile_label">截圖記帳</string>
+    <string name="shortcut_train_short">記一組</string>
+    <string name="shortcut_train_long">記錄健身器械訓練</string>
+    <string name="shortcut_meal_short">拍餐算卡</string>
+    <string name="shortcut_meal_long">拍照估算餐食熱量</string>
+    <string name="shortcut_spend_short">記一筆</string>
+    <string name="shortcut_spend_long">快速記帳或貼上簡訊</string>
+    <string name="widget_nornir_label">小諾倫 · 訓練與飯點</string>
+    <string name="widget_nornir_description">依你的日常餐點時間提醒記餐；非飯點顯示今日訓練進度、一鍵加組與延長休息，或記錄累計鍛鍊天數。</string>
+    <string name="widget_mascot_cd">小諾倫</string>
+</resources>

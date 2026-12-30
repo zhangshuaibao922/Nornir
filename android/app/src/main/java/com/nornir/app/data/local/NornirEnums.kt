@@ -1,5 +1,6 @@
 package com.nornir.app.data.local
 
+import com.nornir.app.domain.L10n
 import kotlinx.serialization.Serializable
 import java.time.LocalTime
 import java.util.UUID
@@ -10,44 +11,47 @@ import java.util.UUID
  */
 enum class WorkoutPhase(
     val rawValue: String,
-    val title: String,
-    val shortHint: String,
+    private val titleKey: String,
+    private val shortHintKey: String,
     val symbolName: String,
     val colorToken: String,
     val sortOrder: Int
 ) {
     WARMUP(
         rawValue = "warmup",
-        title = "热身",
-        shortHint = "关节激活 · 慢走提温",
+        titleKey = "热身",
+        shortHintKey = "关节激活 · 慢走提温",
         symbolName = "flame.fill",
         colorToken = "amber",
         sortOrder = 0
     ),
     STRENGTH(
         rawValue = "strength",
-        title = "力量",
-        shortHint = "抗阻器械 · 重量与次数",
+        titleKey = "力量",
+        shortHintKey = "抗阻器械 · 重量与次数",
         symbolName = "dumbbell.fill",
         colorToken = "mint",
         sortOrder = 1
     ),
     CARDIO(
         rawValue = "cardio",
-        title = "有氧",
-        shortHint = "爬坡爬楼 · 时长与强度",
+        titleKey = "有氧",
+        shortHintKey = "爬坡爬楼 · 时长与强度",
         symbolName = "figure.run",
         colorToken = "sky",
         sortOrder = 2
     ),
     STRETCH(
         rawValue = "stretch",
-        title = "拉伸",
-        shortHint = "静态拉伸 · 泡沫轴放松",
+        titleKey = "拉伸",
+        shortHintKey = "静态拉伸 · 泡沫轴放松",
         symbolName = "figure.cooldown",
         colorToken = "purple",
         sortOrder = 3
     );
+
+    val title: String get() = L10n.t(titleKey)
+    val shortHint: String get() = L10n.t(shortHintKey)
 
     companion object {
         fun fromRaw(raw: String?): WorkoutPhase? =
@@ -62,7 +66,7 @@ enum class WorkoutPhase(
     }
 }
 
-enum class ExpenseCategory(val rawValue: String, val title: String) {
+enum class ExpenseCategory(val rawValue: String, private val titleKey: String) {
     DINING("dining", "餐饮"),
     TRANSPORT("transport", "交通"),
     GROCERIES("groceries", "日用"),
@@ -74,6 +78,8 @@ enum class ExpenseCategory(val rawValue: String, val title: String) {
     INCOME("income", "收入"),
     OTHER("other", "其他");
 
+    val title: String get() = L10n.t(titleKey)
+
     companion object {
         val expenseOnlyCases: List<ExpenseCategory> = entries.filter { it != INCOME }
 
@@ -82,7 +88,7 @@ enum class ExpenseCategory(val rawValue: String, val title: String) {
     }
 }
 
-enum class PaymentSource(val rawValue: String, val title: String) {
+enum class PaymentSource(val rawValue: String, private val titleKey: String) {
     GOOGLE_WALLET("googleWallet", "Google 钱包"),
     NOTIFICATION_AUTO("notificationAuto", "通知自动记"),
     WECHAT_PAY("wechatPay", "微信支付"),
@@ -94,17 +100,21 @@ enum class PaymentSource(val rawValue: String, val title: String) {
     MANUAL("manual", "手动记录"),
     APPLE_PAY("applePay", "Apple Pay");
 
+    val title: String get() = L10n.t(titleKey)
+
     companion object {
         fun fromRaw(raw: String?): PaymentSource =
             entries.firstOrNull { it.rawValue == raw } ?: MANUAL
     }
 }
 
-enum class MealType(val rawValue: String, val title: String) {
+enum class MealType(val rawValue: String, private val titleKey: String) {
     BREAKFAST("breakfast", "早餐"),
     LUNCH("lunch", "午餐"),
     DINNER("dinner", "晚餐"),
     SNACK("snack", "加餐");
+
+    val title: String get() = L10n.t(titleKey)
 
     companion object {
         fun fromRaw(raw: String?): MealType =

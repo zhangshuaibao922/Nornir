@@ -156,11 +156,19 @@ private struct ActiveSetRowUI: Identifiable {
     var isCompleted: Bool
     var savedLogId: UUID?
     var isPR: Bool = false
-    // Optional inline cardio details (never forces jump to legacy LogWorkoutSetSheet)
+    // Optional inline cardio details (equipment-aware, never forces jump to legacy LogWorkoutSetSheet)
     var inclineText: String = ""
     var speedText: String = ""
+    var resistanceText: String = ""
     var distanceText: String = ""
     var caloriesText: String = ""
+    var isCaloriesManuallyEdited: Bool = false
+}
+
+private enum ActiveInputField: Hashable {
+    case weight(UUID)
+    case reps(UUID)
+    case cardioExtra(UUID, CardioMetricKind)
 }
 
 private struct ActiveExerciseBlockUI: Identifiable {
@@ -195,6 +203,7 @@ struct ActiveWorkoutSessionSheet: View {
     @Query(sort: \EquipmentCategory.sortOrder) private var categories: [EquipmentCategory]
     @Query(sort: \GymEquipment.sortOrder) private var equipments: [GymEquipment]
     @Query(sort: \WorkoutSetLog.performedAt, order: .reverse) private var allLogs: [WorkoutSetLog]
+    @Query(sort: \BodyMetricRecord.recordedAt, order: .reverse) private var bodyRecords: [BodyMetricRecord]
 
     let session: WorkoutSession
     var openPickerOnAppear: Bool = false
@@ -212,7 +221,40 @@ struct ActiveWorkoutSessionSheet: View {
     @State private var showDeleteSessionConfirm = false
     @State private var completedTick: Int = 0
     @State private var stepTick: Int = 0
-    @FocusState private var isInputFocused: Bool
+    @FocusState private var focusedField: ActiveInputField?
+
+    private var effectiveBodyWeightKg: Double {
+        WorkoutCalorieEstimator.effectiveBodyWeightKg(
+            latestRecordedKg: bodyRecords.first(where: \.hasWeight)?.weightKg,
+            sex: config.bodySex
+        )
+    }
+
+    private func estimateCardioRowKcal(equipmentKey: String, equipmentName: String, row: ActiveSetRowUI) -> Double {
+        WorkoutCalorieEstimator.estimateCardioCalories(
+            equipmentKey: equipmentKey,
+            equipmentName: equipmentName,
+            durationMinutes: max(0, parseDouble(row.weightText)),
+            bodyWeightKg: effectiveBodyWeightKg,
+            inclinePercent: max(0, parseDouble(row.inclineText)),
+            speedKmh: max(0, parseDouble(row.speedText)),
+            resistanceLevel: max(0, parseNonNegativeInt(row.resistanceText)),
+            distanceKm: max(0, parseDouble(row.distanceText))
+        )
+    }
+
+    private func withAutoCardioCalories(
+        equipmentKey: String,
+        equipmentName: String,
+        phase: WorkoutPhase,
+        row: ActiveSetRowUI
+    ) -> ActiveSetRowUI {
+        guard phase == .cardio, !row.isCaloriesManuallyEdited else { return row }
+        let est = estimateCardioRowKcal(equipmentKey: equipmentKey, equipmentName: equipmentName, row: row)
+        var copy = row
+        copy.caloriesText = est > 0 ? String(Int(est.rounded())) : ""
+        return copy
+    }
 
     private var sessionDate: Date {
         DayKeyFormatter.date(from: session.dayKey) ?? Date()
@@ -291,7 +333,7 @@ struct ActiveWorkoutSessionSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("收起") {
-                        isInputFocused = false
+                        focusedField = nil
                         persistDraftItems()
                         dismiss()
                     }
@@ -300,7 +342,7 @@ struct ActiveWorkoutSessionSheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 12) {
                         Button {
-                            isInputFocused = false
+                            focusedField = nil
                             showAddExercisePicker = true
                         } label: {
                             Image(systemName: "plus")
@@ -309,7 +351,7 @@ struct ActiveWorkoutSessionSheet: View {
 
                         Menu {
                             Button("删除本次训练", systemImage: "trash", role: .destructive) {
-                                isInputFocused = false
+                                focusedField = nil
                                 showDeleteSessionConfirm = true
                             }
                         } label: {
@@ -322,7 +364,7 @@ struct ActiveWorkoutSessionSheet: View {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button("完成") {
-                        isInputFocused = false
+                        focusedField = nil
                     }
                     .fontWeight(.semibold)
                 }
@@ -410,6 +452,56 @@ struct ActiveWorkoutSessionSheet: View {
 
     // MARK: - Compact Overview Card
 
+    private var liveCompletedBurnKcal: Int {
+        var total = 0.0
+        for block in blocks {
+            for row in block.rows where row.isCompleted {
+                if block.isTimed {
+                    if let explicit = parseOptionalDouble(row.caloriesText), explicit > 0 {
+                        total += explicit
+                    } else {
+                        total += WorkoutCalorieEstimator.estimateTimedPhaseCalories(
+                            phase: block.phase,
+                            equipmentKey: block.equipmentKey,
+                            equipmentName: block.equipmentName,
+                            durationMinutes: max(0, parseDouble(row.weightText)),
+                            bodyWeightKg: effectiveBodyWeightKg,
+                            inclinePercent: max(0, parseDouble(row.inclineText)),
+                            speedKmh: max(0, parseDouble(row.speedText)),
+                            resistanceLevel: max(0, parseNonNegativeInt(row.resistanceText)),
+                            distanceKm: max(0, parseDouble(row.distanceText))
+                        )
+                    }
+                } else {
+                    total += WorkoutCalorieEstimator.estimateStrengthSetCalories(
+                        categoryKey: block.categoryKey,
+                        equipmentName: block.equipmentName,
+                        weight: max(0, parseDouble(row.weightText)),
+                        unit: block.unit,
+                        reps: max(1, parseInt(row.repsText)),
+                        bodyWeightKg: effectiveBodyWeightKg
+                    )
+                }
+            }
+        }
+        return Int(total.rounded())
+    }
+
+    private func strengthBlockBurnKcal(_ block: ActiveExerciseBlockUI) -> Int {
+        guard !block.isTimed else { return 0 }
+        let sum = block.rows.filter(\.isCompleted).reduce(0.0) { acc, row in
+            acc + WorkoutCalorieEstimator.estimateStrengthSetCalories(
+                categoryKey: block.categoryKey,
+                equipmentName: block.equipmentName,
+                weight: max(0, parseDouble(row.weightText)),
+                unit: block.unit,
+                reps: max(1, parseInt(row.repsText)),
+                bodyWeightKg: effectiveBodyWeightKg
+            )
+        }
+        return Int(sum.rounded())
+    }
+
     private var sessionOverviewCard: some View {
         NornirCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
@@ -426,10 +518,18 @@ struct ActiveWorkoutSessionSheet: View {
 
                     Spacer()
 
-                    Text(progressSummaryText)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(progressSummaryText)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                        if liveCompletedBurnKcal > 0 {
+                            Label("约 \(liveCompletedBurnKcal) kcal", systemImage: "flame.fill")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(NornirTheme.trainAccent)
+                                .monospacedDigit()
+                        }
+                    }
 
                     Menu {
                         Section("默认组间休息") {
@@ -492,10 +592,19 @@ struct ActiveWorkoutSessionSheet: View {
                             Image(systemName: block.isAllCompleted ? "checkmark.circle.fill" : "circle")
                                 .font(.subheadline)
                                 .foregroundStyle(block.isAllCompleted ? NornirTheme.trainAccent : Color(.tertiaryLabel))
-                            Text(block.equipmentName)
+                            Text(L10n.equipmentName(key: block.equipmentKey, fallback: block.equipmentName))
                                 .font(.headline)
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
+                            if !block.isTimed {
+                                let kcal = strengthBlockBurnKcal(block)
+                                if kcal > 0 {
+                                    Text("~\(kcal) kcal")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(NornirTheme.trainAccent)
+                                        .monospacedDigit()
+                                }
+                            }
                             if !block.isExpanded {
                                 Text(block.isTimed
                                      ? (block.isAllCompleted ? "已完成" : "\(block.rows.first?.weightText ?? "15")分")
@@ -590,15 +699,16 @@ struct ActiveWorkoutSessionSheet: View {
                     .multilineTextAlignment(.center)
                     .font(.body.weight(.semibold))
                     .monospacedDigit()
-                    .focused($isInputFocused)
-                    .padding(.vertical, 7)
+                    .focused($focusedField, equals: .weight(row.id))
+                    .frame(maxWidth: .infinity, minHeight: 40)
                     .background(
                         row.isCompleted
                             ? Color(.secondarySystemGroupedBackground).opacity(0.8)
                             : Color(.tertiarySystemGroupedBackground),
-                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                     )
-                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture { focusedField = .weight(row.id) }
 
                     TextField("10", text: Binding(
                         get: { blocks[blockIdx].rows[rowIdx].repsText },
@@ -614,18 +724,19 @@ struct ActiveWorkoutSessionSheet: View {
                     .multilineTextAlignment(.center)
                     .font(.body.weight(.semibold))
                     .monospacedDigit()
-                    .focused($isInputFocused)
-                    .padding(.vertical, 7)
+                    .focused($focusedField, equals: .reps(row.id))
+                    .frame(width: 64, height: 40)
                     .background(
                         row.isCompleted
                             ? Color(.secondarySystemGroupedBackground).opacity(0.8)
                             : Color(.tertiarySystemGroupedBackground),
-                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                     )
-                    .frame(width: 64)
+                    .contentShape(Rectangle())
+                    .onTapGesture { focusedField = .reps(row.id) }
 
                     Button {
-                        isInputFocused = false
+                        focusedField = nil
                         toggleCompleteSet(blockIdx: blockIdx, rowIdx: rowIdx)
                     } label: {
                         ZStack {
@@ -684,12 +795,36 @@ struct ActiveWorkoutSessionSheet: View {
 
     private func timedExerciseBody(blockIdx: Int, block: ActiveExerciseBlockUI) -> some View {
         let row = block.rows.first ?? ActiveSetRowUI(weightText: "15", repsText: "1", previousSummary: "—", isCompleted: false, savedLogId: nil)
+        let cardioSpec = CardioEquipmentSpec.resolve(equipmentKey: block.equipmentKey, equipmentName: block.equipmentName)
+        let autoEstimatedKcal = Int(
+            WorkoutCalorieEstimator.estimateTimedPhaseCalories(
+                phase: block.phase,
+                equipmentKey: block.equipmentKey,
+                equipmentName: block.equipmentName,
+                durationMinutes: max(0, parseDouble(row.weightText)),
+                bodyWeightKg: effectiveBodyWeightKg,
+                inclinePercent: max(0, parseDouble(row.inclineText)),
+                speedKmh: max(0, parseDouble(row.speedText)),
+                resistanceLevel: max(0, parseNonNegativeInt(row.resistanceText)),
+                distanceKm: max(0, parseDouble(row.distanceText))
+            ).rounded()
+        )
+        let displayKcal = Int((parseOptionalDouble(row.caloriesText) ?? Double(autoEstimatedKcal)).rounded())
+
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(block.phase.title)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Text(block.phase.title)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if displayKcal > 0 {
+                            Text(row.isCaloriesManuallyEdited ? "\(displayKcal) kcal" : "~\(displayKcal) kcal")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(NornirTheme.trainAccent)
+                                .monospacedDigit()
+                        }
+                    }
                     Text("时长（分钟）")
                         .font(.subheadline.weight(.medium))
                 }
@@ -700,9 +835,16 @@ struct ActiveWorkoutSessionSheet: View {
                     get: { blocks[blockIdx].rows.first?.weightText ?? "15" },
                     set: { newVal in
                         if blocks[blockIdx].rows.isEmpty {
-                            blocks[blockIdx].rows.append(ActiveSetRowUI(weightText: newVal, repsText: "1", previousSummary: "—", isCompleted: false, savedLogId: nil))
+                            let created = ActiveSetRowUI(weightText: newVal, repsText: "1", previousSummary: "—", isCompleted: false, savedLogId: nil)
+                            blocks[blockIdx].rows.append(withAutoCardioCalories(equipmentKey: block.equipmentKey, equipmentName: block.equipmentName, phase: block.phase, row: created))
                         } else {
                             blocks[blockIdx].rows[0].weightText = newVal
+                            blocks[blockIdx].rows[0] = withAutoCardioCalories(
+                                equipmentKey: block.equipmentKey,
+                                equipmentName: block.equipmentName,
+                                phase: block.phase,
+                                row: blocks[blockIdx].rows[0]
+                            )
                             if blocks[blockIdx].rows[0].isCompleted {
                                 updatePersistedSet(blockIdx: blockIdx, rowIdx: 0)
                             }
@@ -714,13 +856,14 @@ struct ActiveWorkoutSessionSheet: View {
                 .multilineTextAlignment(.center)
                 .font(.body.weight(.semibold))
                 .monospacedDigit()
-                .focused($isInputFocused)
-                .padding(.vertical, 7)
-                .frame(width: 78)
+                .focused($focusedField, equals: .weight(row.id))
+                .frame(width: 84, height: 40)
                 .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contentShape(Rectangle())
+                .onTapGesture { focusedField = .weight(row.id) }
 
                 Button {
-                    isInputFocused = false
+                    focusedField = nil
                     toggleCompleteSet(blockIdx: blockIdx, rowIdx: 0)
                 } label: {
                     ZStack {
@@ -750,56 +893,96 @@ struct ActiveWorkoutSessionSheet: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text(block.showCardioExtras ? "收起有氧参数" : "补充坡度、速度、距离或消耗")
+                        Text(block.showCardioExtras ? L10n.t("收起有氧参数") : cardioSpec.localizedCollapsedPrompt)
                         Image(systemName: block.showCardioExtras ? "chevron.up" : "chevron.down")
                             .font(.caption2)
                     }
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
                 if block.showCardioExtras && !blocks[blockIdx].rows.isEmpty {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                        inlineExtraField("坡度 %", text: Binding(
-                            get: { blocks[blockIdx].rows[0].inclineText },
-                            set: { blocks[blockIdx].rows[0].inclineText = $0; updatePersistedSet(blockIdx: blockIdx, rowIdx: 0) }
-                        ))
-                        inlineExtraField("速度 km/h", text: Binding(
-                            get: { blocks[blockIdx].rows[0].speedText },
-                            set: { blocks[blockIdx].rows[0].speedText = $0; updatePersistedSet(blockIdx: blockIdx, rowIdx: 0) }
-                        ))
-                        inlineExtraField("距离 km", text: Binding(
-                            get: { blocks[blockIdx].rows[0].distanceText },
-                            set: { blocks[blockIdx].rows[0].distanceText = $0; updatePersistedSet(blockIdx: blockIdx, rowIdx: 0) }
-                        ))
-                        inlineExtraField("消耗 kcal", text: Binding(
-                            get: { blocks[blockIdx].rows[0].caloriesText },
-                            set: { blocks[blockIdx].rows[0].caloriesText = $0; updatePersistedSet(blockIdx: blockIdx, rowIdx: 0) }
-                        ))
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        ForEach(cardioSpec.fields) { field in
+                            let fieldId = ActiveInputField.cardioExtra(row.id, field.kind)
+                            let placeholder = (field.kind == .calories && autoEstimatedKcal > 0) ? "~\(autoEstimatedKcal)" : "—"
+                            inlineExtraField(
+                                field.localizedShortLabel,
+                                placeholder: placeholder,
+                                isDecimal: field.isDecimal,
+                                fieldId: fieldId,
+                                text: Binding(
+                                    get: {
+                                        guard !blocks[blockIdx].rows.isEmpty else { return "" }
+                                        let r = blocks[blockIdx].rows[0]
+                                        switch field.kind {
+                                        case .incline: return r.inclineText
+                                        case .speed: return r.speedText
+                                        case .resistance: return r.resistanceText
+                                        case .distance: return r.distanceText
+                                        case .calories: return r.caloriesText
+                                        }
+                                    },
+                                    set: { newVal in
+                                        guard !blocks[blockIdx].rows.isEmpty else { return }
+                                        switch field.kind {
+                                        case .incline: blocks[blockIdx].rows[0].inclineText = newVal
+                                        case .speed: blocks[blockIdx].rows[0].speedText = newVal
+                                        case .resistance: blocks[blockIdx].rows[0].resistanceText = newVal
+                                        case .distance: blocks[blockIdx].rows[0].distanceText = newVal
+                                        case .calories:
+                                            blocks[blockIdx].rows[0].caloriesText = newVal
+                                            blocks[blockIdx].rows[0].isCaloriesManuallyEdited = !newVal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                        }
+                                        blocks[blockIdx].rows[0] = withAutoCardioCalories(
+                                            equipmentKey: block.equipmentKey,
+                                            equipmentName: block.equipmentName,
+                                            phase: block.phase,
+                                            row: blocks[blockIdx].rows[0]
+                                        )
+                                        if blocks[blockIdx].rows[0].isCompleted {
+                                            updatePersistedSet(blockIdx: blockIdx, rowIdx: 0)
+                                        }
+                                    }
+                                )
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    private func inlineExtraField(_ title: String, text: Binding<String>) -> some View {
-        HStack {
+    private func inlineExtraField(
+        _ title: String,
+        placeholder: String = "—",
+        isDecimal: Bool = true,
+        fieldId: ActiveInputField,
+        text: Binding<String>
+    ) -> some View {
+        HStack(spacing: 6) {
             Text(title)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Spacer()
-            TextField("—", text: text)
-                .keyboardType(.decimalPad)
+                .lineLimit(1)
+            TextField(placeholder, text: text)
+                .keyboardType(isDecimal ? .decimalPad : .numberPad)
                 .multilineTextAlignment(.trailing)
-                .font(.caption.weight(.semibold))
+                .font(.subheadline.weight(.semibold))
                 .monospacedDigit()
-                .focused($isInputFocused)
-                .frame(width: 56)
+                .focused($focusedField, equals: fieldId)
+                .frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, 12)
+        .frame(minHeight: 42)
+        .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            focusedField = fieldId
+        }
     }
 
     // MARK: - Pinned Bottom Area (Fixed Rest Timer + Finish CTA)
@@ -817,7 +1000,7 @@ struct ActiveWorkoutSessionSheet: View {
             }
 
             Button {
-                isInputFocused = false
+                focusedField = nil
                 handleFinishTap()
             } label: {
                 Text("结束今日训练")
@@ -884,7 +1067,7 @@ struct ActiveWorkoutSessionSheet: View {
                 let prevLabel = formatPreviousReference(prevRef)
 
                 if let matchedLog {
-                    rowsUI.append(ActiveSetRowUI(
+                    var baseRow = ActiveSetRowUI(
                         weightText: WorkoutSetLog.cleanNumber(matchedLog.weight),
                         repsText: String(matchedLog.reps),
                         previousSummary: prevLabel,
@@ -893,19 +1076,33 @@ struct ActiveWorkoutSessionSheet: View {
                         isPR: matchedLog.isPR,
                         inclineText: matchedLog.inclinePercent > 0 ? WorkoutSetLog.cleanNumber(matchedLog.inclinePercent) : "",
                         speedText: matchedLog.speedKmh > 0 ? WorkoutSetLog.cleanNumber(matchedLog.speedKmh) : "",
+                        resistanceText: matchedLog.resistanceLevel > 0 ? String(matchedLog.resistanceLevel) : "",
                         distanceText: matchedLog.distanceKm > 0 ? WorkoutSetLog.cleanNumber(matchedLog.distanceKm) : "",
                         caloriesText: matchedLog.caloriesBurned > 0 ? String(Int(matchedLog.caloriesBurned.rounded())) : ""
-                    ))
+                    )
+                    if item.phase == .cardio {
+                        let autoEst = estimateCardioRowKcal(equipmentKey: item.equipmentKey, equipmentName: item.equipmentName, row: baseRow)
+                        baseRow.isCaloriesManuallyEdited = matchedLog.caloriesBurned > 0 && abs(matchedLog.caloriesBurned - autoEst) > 2.0
+                        if matchedLog.caloriesBurned <= 0 {
+                            baseRow = withAutoCardioCalories(equipmentKey: item.equipmentKey, equipmentName: item.equipmentName, phase: item.phase, row: baseRow)
+                        }
+                    }
+                    rowsUI.append(baseRow)
                 } else {
                     let w = draft?.weight ?? (item.isTimed ? 15 : 20)
                     let r = draft?.reps ?? (item.isTimed ? 1 : 10)
-                    rowsUI.append(ActiveSetRowUI(
+                    let prevCardio = item.phase == .cardio ? prevRef : nil
+                    let rawRow = ActiveSetRowUI(
                         weightText: WorkoutSetLog.cleanNumber(w),
                         repsText: String(max(1, r)),
                         previousSummary: prevLabel,
                         isCompleted: false,
-                        savedLogId: nil
-                    ))
+                        savedLogId: nil,
+                        inclineText: (prevCardio?.inclinePercent ?? 0) > 0 ? WorkoutSetLog.cleanNumber(prevCardio!.inclinePercent) : "",
+                        speedText: (prevCardio?.speedKmh ?? 0) > 0 ? WorkoutSetLog.cleanNumber(prevCardio!.speedKmh) : "",
+                        resistanceText: (prevCardio?.resistanceLevel ?? 0) > 0 ? String(prevCardio!.resistanceLevel) : ""
+                    )
+                    rowsUI.append(withAutoCardioCalories(equipmentKey: item.equipmentKey, equipmentName: item.equipmentName, phase: item.phase, row: rawRow))
                 }
             }
 
@@ -961,13 +1158,18 @@ struct ActiveWorkoutSessionSheet: View {
                 )
                 let rowsUI = item.rows.enumerated().map { idx, row in
                     let prevRef = idx < prevSets.count ? prevSets[idx] : prevSets.last
-                    return ActiveSetRowUI(
+                    let prevCardio = item.phase == .cardio ? prevRef : nil
+                    let raw = ActiveSetRowUI(
                         weightText: WorkoutSetLog.cleanNumber(row.weight),
                         repsText: String(row.reps),
                         previousSummary: formatPreviousReference(prevRef),
                         isCompleted: false,
-                        savedLogId: nil
+                        savedLogId: nil,
+                        inclineText: (prevCardio?.inclinePercent ?? 0) > 0 ? WorkoutSetLog.cleanNumber(prevCardio!.inclinePercent) : "",
+                        speedText: (prevCardio?.speedKmh ?? 0) > 0 ? WorkoutSetLog.cleanNumber(prevCardio!.speedKmh) : "",
+                        resistanceText: (prevCardio?.resistanceLevel ?? 0) > 0 ? String(prevCardio!.resistanceLevel) : ""
                     )
+                    return withAutoCardioCalories(equipmentKey: item.equipmentKey, equipmentName: item.equipmentName, phase: item.phase, row: raw)
                 }
                 blocks.append(ActiveExerciseBlockUI(
                     id: item.id,
@@ -1062,6 +1264,30 @@ struct ActiveWorkoutSessionSheet: View {
             of: DayKeyFormatter.startOfDay(sessionDate)
         ) ?? sessionDate
 
+        let inclineVal = max(0, parseDouble(row.inclineText))
+        let speedVal = max(0, parseDouble(row.speedText))
+        let resistanceVal = max(0, parseNonNegativeInt(row.resistanceText))
+        let distanceVal = max(0, parseDouble(row.distanceText))
+        let resolvedCalories: Double = {
+            if let explicit = parseOptionalDouble(row.caloriesText), explicit >= 0 {
+                return explicit
+            }
+            if block.isTimed {
+                return WorkoutCalorieEstimator.estimateTimedPhaseCalories(
+                    phase: block.phase,
+                    equipmentKey: block.equipmentKey,
+                    equipmentName: block.equipmentName,
+                    durationMinutes: weightVal,
+                    bodyWeightKg: effectiveBodyWeightKg,
+                    inclinePercent: inclineVal,
+                    speedKmh: speedVal,
+                    resistanceLevel: resistanceVal,
+                    distanceKm: distanceVal
+                )
+            }
+            return 0
+        }()
+
         let newLog = WorkoutSetLog(
             performedAt: performedAt,
             equipmentKey: block.equipmentKey,
@@ -1075,10 +1301,11 @@ struct ActiveWorkoutSessionSheet: View {
             isPR: false,
             sessionId: session.id,
             sessionItemId: block.id,
-            inclinePercent: max(0, parseDouble(row.inclineText)),
-            speedKmh: max(0, parseDouble(row.speedText)),
-            distanceKm: max(0, parseDouble(row.distanceText)),
-            caloriesBurned: max(0, parseDouble(row.caloriesText))
+            inclinePercent: inclineVal,
+            speedKmh: speedVal,
+            resistanceLevel: resistanceVal,
+            distanceKm: distanceVal,
+            caloriesBurned: resolvedCalories
         )
         newLog.dayKey = session.dayKey
         modelContext.insert(newLog)
@@ -1092,6 +1319,9 @@ struct ActiveWorkoutSessionSheet: View {
             blocks[blockIdx].rows[rowIdx].isCompleted = true
             blocks[blockIdx].rows[rowIdx].savedLogId = newLog.id
             blocks[blockIdx].rows[rowIdx].isPR = newLog.isPR
+            if block.phase == .cardio && blocks[blockIdx].rows[rowIdx].caloriesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && resolvedCalories > 0 {
+                blocks[blockIdx].rows[rowIdx].caloriesText = String(Int(resolvedCalories.rounded()))
+            }
         }
         completedTick += 1
         persistDraftItems()
@@ -1120,12 +1350,34 @@ struct ActiveWorkoutSessionSheet: View {
               let existing = allLogs.first(where: { $0.id == logId }) else { return }
         let block = blocks[blockIdx]
         let row = block.rows[rowIdx]
-        existing.weight = max(0, parseDouble(row.weightText))
+        let w = max(0, parseDouble(row.weightText))
+        let inc = max(0, parseDouble(row.inclineText))
+        let spd = max(0, parseDouble(row.speedText))
+        let res = max(0, parseNonNegativeInt(row.resistanceText))
+        let dist = max(0, parseDouble(row.distanceText))
+        existing.weight = w
         existing.reps = block.isTimed ? 1 : max(1, parseInt(row.repsText))
-        existing.inclinePercent = max(0, parseDouble(row.inclineText))
-        existing.speedKmh = max(0, parseDouble(row.speedText))
-        existing.distanceKm = max(0, parseDouble(row.distanceText))
-        existing.caloriesBurned = max(0, parseDouble(row.caloriesText))
+        existing.inclinePercent = inc
+        existing.speedKmh = spd
+        existing.resistanceLevel = res
+        existing.distanceKm = dist
+        if let explicit = parseOptionalDouble(row.caloriesText), explicit >= 0 {
+            existing.caloriesBurned = explicit
+        } else if block.isTimed {
+            existing.caloriesBurned = WorkoutCalorieEstimator.estimateTimedPhaseCalories(
+                phase: block.phase,
+                equipmentKey: block.equipmentKey,
+                equipmentName: block.equipmentName,
+                durationMinutes: w,
+                bodyWeightKg: effectiveBodyWeightKg,
+                inclinePercent: inc,
+                speedKmh: spd,
+                resistanceLevel: res,
+                distanceKm: dist
+            )
+        } else {
+            existing.caloriesBurned = 0
+        }
         WorkoutPlanResolver.recomputePRFlags(for: block.equipmentKey, unit: block.unit, in: allLogs)
         blocks[blockIdx].rows[rowIdx].isPR = existing.isPR
         try? modelContext.save()
@@ -1250,8 +1502,18 @@ struct ActiveWorkoutSessionSheet: View {
         Double(s.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")) ?? 0
     }
 
+    private func parseOptionalDouble(_ s: String) -> Double? {
+        let cleaned = s.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
+        guard !cleaned.isEmpty else { return nil }
+        return Double(cleaned)
+    }
+
     private func parseInt(_ s: String) -> Int {
         Int(s.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 10
+    }
+
+    private func parseNonNegativeInt(_ s: String) -> Int {
+        max(0, Int(s.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)
     }
 }
 
@@ -1264,8 +1526,16 @@ private struct CompletedSetEditRow: Identifiable {
     var repsText: String
     var inclineText: String
     var speedText: String
+    var resistanceText: String
     var distanceText: String
     var caloriesText: String
+    var isCaloriesManuallyEdited: Bool = false
+}
+
+private enum CompletedEditField: Hashable {
+    case weight(UUID)
+    case reps(UUID)
+    case cardioExtra(UUID, CardioMetricKind)
 }
 
 private struct CompletedExerciseEditGroup: Identifiable {
@@ -1284,16 +1554,45 @@ struct CompletedWorkoutEditorSheet: View {
     @Environment(\.modelContext) private var modelContext
 
     @Query(sort: \WorkoutSetLog.performedAt) private var allLogs: [WorkoutSetLog]
+    @Query(sort: \BodyMetricRecord.recordedAt, order: .reverse) private var bodyRecords: [BodyMetricRecord]
 
     let session: WorkoutSession
     var onSaved: (() -> Void)? = nil
 
+    @State private var config = AIConfigStore.shared
     @State private var durationMinutes: Int = 30
     @State private var groups: [CompletedExerciseEditGroup] = []
     @State private var didInitialize = false
     @State private var showDeleteConfirm = false
     @State private var savedTick = 0
-    @FocusState private var isInputFocused: Bool
+    @FocusState private var focusedField: CompletedEditField?
+
+    private var effectiveBodyWeightKg: Double {
+        WorkoutCalorieEstimator.effectiveBodyWeightKg(
+            latestRecordedKg: bodyRecords.first(where: \.hasWeight)?.weightKg,
+            sex: config.bodySex
+        )
+    }
+
+    private func recomputeCompletedCardioKcal(group: CompletedExerciseEditGroup, row: inout CompletedSetEditRow) {
+        guard group.phase == .cardio, !row.isCaloriesManuallyEdited else { return }
+        let mins = max(0, Double(row.weightText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")) ?? 0)
+        let inc = max(0, Double(row.inclineText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")) ?? 0)
+        let spd = max(0, Double(row.speedText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")) ?? 0)
+        let res = max(0, Int(row.resistanceText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)
+        let dist = max(0, Double(row.distanceText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")) ?? 0)
+        let est = WorkoutCalorieEstimator.estimateCardioCalories(
+            equipmentKey: group.equipmentKey,
+            equipmentName: group.equipmentName,
+            durationMinutes: mins,
+            bodyWeightKg: effectiveBodyWeightKg,
+            inclinePercent: inc,
+            speedKmh: spd,
+            resistanceLevel: res,
+            distanceKm: dist
+        )
+        row.caloriesText = est > 0 ? String(Int(est.rounded())) : ""
+    }
 
     var body: some View {
         NavigationStack {
@@ -1355,21 +1654,80 @@ struct CompletedWorkoutEditorSheet: View {
                                     }
 
                                     if group.isTimed {
-                                        ForEach(Array(group.rows.enumerated()), id: \.element.id) { rIdx, _ in
-                                            HStack {
-                                                Text("时长（分钟）")
-                                                    .font(.subheadline)
-                                                    .foregroundStyle(.secondary)
-                                                Spacer()
-                                                TextField("20", text: $groups[gIdx].rows[rIdx].weightText)
+                                        let cardioSpec = CardioEquipmentSpec.resolve(equipmentKey: group.equipmentKey, equipmentName: group.equipmentName)
+                                        ForEach(Array(group.rows.enumerated()), id: \.element.id) { rIdx, row in
+                                            VStack(spacing: 8) {
+                                                HStack {
+                                                    Text("时长（分钟）")
+                                                        .font(.subheadline)
+                                                        .foregroundStyle(.secondary)
+                                                    Spacer()
+                                                    TextField("20", text: Binding(
+                                                        get: { groups[gIdx].rows[rIdx].weightText },
+                                                        set: { v in
+                                                            groups[gIdx].rows[rIdx].weightText = v
+                                                            recomputeCompletedCardioKcal(group: groups[gIdx], row: &groups[gIdx].rows[rIdx])
+                                                        }
+                                                    ))
                                                     .keyboardType(.decimalPad)
                                                     .multilineTextAlignment(.center)
                                                     .font(.body.weight(.semibold))
                                                     .monospacedDigit()
-                                                    .focused($isInputFocused)
-                                                    .padding(.vertical, 7)
-                                                    .frame(width: 84)
+                                                    .focused($focusedField, equals: .weight(row.id))
+                                                    .frame(width: 84, height: 40)
                                                     .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                                    .contentShape(Rectangle())
+                                                    .onTapGesture { focusedField = .weight(row.id) }
+                                                }
+
+                                                if group.phase == .cardio {
+                                                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                                                        ForEach(cardioSpec.fields) { field in
+                                                            let fid = CompletedEditField.cardioExtra(row.id, field.kind)
+                                                            HStack(spacing: 6) {
+                                                                Text(field.shortLabel)
+                                                                    .font(.caption)
+                                                                    .foregroundStyle(.secondary)
+                                                                    .lineLimit(1)
+                                                                TextField("—", text: Binding(
+                                                                    get: {
+                                                                        let r = groups[gIdx].rows[rIdx]
+                                                                        switch field.kind {
+                                                                        case .incline: return r.inclineText
+                                                                        case .speed: return r.speedText
+                                                                        case .resistance: return r.resistanceText
+                                                                        case .distance: return r.distanceText
+                                                                        case .calories: return r.caloriesText
+                                                                        }
+                                                                    },
+                                                                    set: { v in
+                                                                        switch field.kind {
+                                                                        case .incline: groups[gIdx].rows[rIdx].inclineText = v
+                                                                        case .speed: groups[gIdx].rows[rIdx].speedText = v
+                                                                        case .resistance: groups[gIdx].rows[rIdx].resistanceText = v
+                                                                        case .distance: groups[gIdx].rows[rIdx].distanceText = v
+                                                                        case .calories:
+                                                                            groups[gIdx].rows[rIdx].caloriesText = v
+                                                                            groups[gIdx].rows[rIdx].isCaloriesManuallyEdited = !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                                                        }
+                                                                        recomputeCompletedCardioKcal(group: groups[gIdx], row: &groups[gIdx].rows[rIdx])
+                                                                    }
+                                                                ))
+                                                                .keyboardType(field.isDecimal ? .decimalPad : .numberPad)
+                                                                .multilineTextAlignment(.trailing)
+                                                                .font(.subheadline.weight(.semibold))
+                                                                .monospacedDigit()
+                                                                .focused($focusedField, equals: fid)
+                                                                .frame(maxWidth: .infinity)
+                                                            }
+                                                            .padding(.horizontal, 12)
+                                                            .frame(minHeight: 42)
+                                                            .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                                            .contentShape(Rectangle())
+                                                            .onTapGesture { focusedField = fid }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     } else {
@@ -1397,20 +1755,22 @@ struct CompletedWorkoutEditorSheet: View {
                                                     .multilineTextAlignment(.center)
                                                     .font(.body.weight(.semibold))
                                                     .monospacedDigit()
-                                                    .focused($isInputFocused)
-                                                    .padding(.vertical, 7)
+                                                    .focused($focusedField, equals: .weight(row.id))
+                                                    .frame(maxWidth: .infinity, minHeight: 40)
                                                     .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                                    .frame(maxWidth: .infinity)
+                                                    .contentShape(Rectangle())
+                                                    .onTapGesture { focusedField = .weight(row.id) }
 
                                                 TextField("10", text: $groups[gIdx].rows[rIdx].repsText)
                                                     .keyboardType(.numberPad)
                                                     .multilineTextAlignment(.center)
                                                     .font(.body.weight(.semibold))
                                                     .monospacedDigit()
-                                                    .focused($isInputFocused)
-                                                    .padding(.vertical, 7)
+                                                    .focused($focusedField, equals: .reps(row.id))
+                                                    .frame(width: 84, height: 40)
                                                     .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                                    .frame(width: 84)
+                                                    .contentShape(Rectangle())
+                                                    .onTapGesture { focusedField = .reps(row.id) }
                                             }
                                         }
                                     }
@@ -1427,7 +1787,7 @@ struct CompletedWorkoutEditorSheet: View {
                         .padding(.top, 4)
 
                     Button(role: .destructive) {
-                        isInputFocused = false
+                        focusedField = nil
                         showDeleteConfirm = true
                     } label: {
                         Label("删除这场训练", systemImage: "trash")
@@ -1453,7 +1813,7 @@ struct CompletedWorkoutEditorSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
-                        isInputFocused = false
+                        focusedField = nil
                         saveCorrections()
                     }
                     .fontWeight(.semibold)
@@ -1461,7 +1821,7 @@ struct CompletedWorkoutEditorSheet: View {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button("完成") {
-                        isInputFocused = false
+                        focusedField = nil
                     }
                     .fontWeight(.semibold)
                 }
@@ -1511,15 +1871,30 @@ struct CompletedWorkoutEditorSheet: View {
         groups = order.compactMap { key in
             guard let logs = bucket[key], let first = logs.first else { return nil }
             let rows = logs.enumerated().map { idx, log in
-                CompletedSetEditRow(
+                let autoEst: Double = first.phase == .cardio ? WorkoutCalorieEstimator.estimateCardioCalories(
+                    equipmentKey: first.equipmentKey,
+                    equipmentName: first.equipmentNameSnapshot,
+                    durationMinutes: log.durationMinutes,
+                    bodyWeightKg: effectiveBodyWeightKg,
+                    inclinePercent: log.inclinePercent,
+                    speedKmh: log.speedKmh,
+                    resistanceLevel: log.resistanceLevel,
+                    distanceKm: log.distanceKm
+                ) : 0
+                let isCustom = log.caloriesBurned > 0 && abs(log.caloriesBurned - autoEst) > 2.0
+                return CompletedSetEditRow(
                     id: log.id,
                     setIndex: idx + 1,
                     weightText: WorkoutSetLog.cleanNumber(log.weight),
                     repsText: String(log.reps),
                     inclineText: log.inclinePercent > 0 ? WorkoutSetLog.cleanNumber(log.inclinePercent) : "",
                     speedText: log.speedKmh > 0 ? WorkoutSetLog.cleanNumber(log.speedKmh) : "",
+                    resistanceText: log.resistanceLevel > 0 ? String(log.resistanceLevel) : "",
                     distanceText: log.distanceKm > 0 ? WorkoutSetLog.cleanNumber(log.distanceKm) : "",
-                    caloriesText: log.caloriesBurned > 0 ? String(Int(log.caloriesBurned.rounded())) : ""
+                    caloriesText: log.caloriesBurned > 0
+                        ? String(Int(log.caloriesBurned.rounded()))
+                        : (autoEst > 0 ? String(Int(autoEst.rounded())) : ""),
+                    isCaloriesManuallyEdited: isCustom
                 )
             }
             return CompletedExerciseEditGroup(
@@ -1544,6 +1919,31 @@ struct CompletedWorkoutEditorSheet: View {
                 let r = group.isTimed ? 1 : max(1, Int(row.repsText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? target.reps)
                 target.weight = w
                 target.reps = r
+                if group.phase == .cardio {
+                    let inc = max(0, Double(row.inclineText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")) ?? 0)
+                    let spd = max(0, Double(row.speedText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")) ?? 0)
+                    let res = max(0, Int(row.resistanceText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)
+                    let dist = max(0, Double(row.distanceText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")) ?? 0)
+                    target.inclinePercent = inc
+                    target.speedKmh = spd
+                    target.resistanceLevel = res
+                    target.distanceKm = dist
+                    let cleanedCal = row.caloriesText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
+                    if let explicit = Double(cleanedCal), explicit >= 0 {
+                        target.caloriesBurned = explicit
+                    } else {
+                        target.caloriesBurned = WorkoutCalorieEstimator.estimateCardioCalories(
+                            equipmentKey: group.equipmentKey,
+                            equipmentName: group.equipmentName,
+                            durationMinutes: w,
+                            bodyWeightKg: effectiveBodyWeightKg,
+                            inclinePercent: inc,
+                            speedKmh: spd,
+                            resistanceLevel: res,
+                            distanceKm: dist
+                        )
+                    }
+                }
                 if group.phase == .strength {
                     affectedPairs.insert("\(group.equipmentKey)|\(group.unit)")
                 }
@@ -1823,6 +2223,7 @@ struct WorkoutTemplateEditorSheet: View {
     @Query(sort: \EquipmentCategory.sortOrder) private var categories: [EquipmentCategory]
     @Query(sort: \GymEquipment.sortOrder) private var equipments: [GymEquipment]
     @Query(sort: \WorkoutSetLog.performedAt, order: .reverse) private var allLogs: [WorkoutSetLog]
+    @Query(sort: \BodyMetricRecord.recordedAt, order: .reverse) private var bodyRecords: [BodyMetricRecord]
 
     let existingTemplate: WorkoutTemplate?
 

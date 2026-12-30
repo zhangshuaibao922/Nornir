@@ -8,6 +8,9 @@ struct NornirApp: App {
     init() {
         NotificationService.shared.registerCategoriesAndDelegate()
         NornirLogStore.shared.recordAppLaunch()
+        #if DEBUG
+        NornirCloudKitSchemaBootstrap.runIfRequested()
+        #endif
     }
 
     var body: some Scene {

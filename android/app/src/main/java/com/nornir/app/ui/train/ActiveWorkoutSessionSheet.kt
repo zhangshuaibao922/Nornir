@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -64,6 +67,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -75,6 +79,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -99,8 +105,13 @@ import com.nornir.app.data.local.WorkoutSessionStatus
 import com.nornir.app.data.local.WorkoutSetLogEntity
 import com.nornir.app.data.local.WorkoutTemplateEntity
 import com.nornir.app.data.local.WorkoutTemplateItem
+import com.nornir.app.domain.CardioEquipmentSpec
+import com.nornir.app.domain.CardioMetricKind
 import com.nornir.app.domain.DayKeyFormatter
+import com.nornir.app.domain.L10n
+import com.nornir.app.domain.WorkoutCalorieEstimator
 import com.nornir.app.domain.WorkoutPlanResolver
+import com.nornir.app.domain.tr
 import com.nornir.app.ui.theme.NornirCard
 import com.nornir.app.ui.theme.NornirColors
 import com.nornir.app.ui.theme.tabular
@@ -109,6 +120,7 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -253,8 +265,10 @@ private data class ActiveSetRowUI(
     val isPR: Boolean = false,
     val inclineText: String = "",
     val speedText: String = "",
+    val resistanceText: String = "",
     val distanceText: String = "",
-    val caloriesText: String = ""
+    val caloriesText: String = "",
+    val isCaloriesManuallyEdited: Boolean = false
 )
 
 private data class ActiveExerciseBlockUI(
@@ -291,11 +305,44 @@ fun ActiveWorkoutSessionSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val sessionDate = remember(session.dayKey) { DayKeyFormatter.dateFromDayKey(session.dayKey) ?: LocalDate.now() }
+    val config by app.configStore.configFlow.collectAsState()
+    val bodyRecords by app.database.bodyMetricDao().observeAllRecords().collectAsState(initial = emptyList())
+    val effectiveBodyWeightKg = remember(bodyRecords, config.bodySex) {
+        WorkoutCalorieEstimator.effectiveBodyWeightKg(
+            latestRecordedKg = bodyRecords.firstOrNull { it.hasWeight }?.weightKg,
+            sex = config.bodySex
+        )
+    }
     var currentSession by remember(session.id) { mutableStateOf(session) }
     val restTimer = remember(session.id) { RestTimerState(defaultRestSeconds) }
 
     val blocks = remember(session.id) { mutableStateListOf<ActiveExerciseBlockUI>() }
     var initialized by remember(session.id) { mutableStateOf(false) }
+
+    fun estimateCardioRowKcal(equipmentKey: String, equipmentName: String, row: ActiveSetRowUI): Double {
+        val mins = (row.weightText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+        return WorkoutCalorieEstimator.estimateCardioCalories(
+            equipmentKey = equipmentKey,
+            equipmentName = equipmentName,
+            durationMinutes = mins,
+            bodyWeightKg = effectiveBodyWeightKg,
+            inclinePercent = (row.inclineText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+            speedKmh = (row.speedText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+            resistanceLevel = (row.resistanceText.trim().toIntOrNull() ?: 0).coerceAtLeast(0),
+            distanceKm = (row.distanceText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+        )
+    }
+
+    fun withAutoCardioCalories(
+        equipmentKey: String,
+        equipmentName: String,
+        phase: WorkoutPhase,
+        row: ActiveSetRowUI
+    ): ActiveSetRowUI {
+        if (phase != WorkoutPhase.CARDIO || row.isCaloriesManuallyEdited) return row
+        val est = estimateCardioRowKcal(equipmentKey, equipmentName, row)
+        return row.copy(caloriesText = if (est > 0.0) est.roundToInt().toString() else "")
+    }
 
     var showAddExercisePicker by remember { mutableStateOf(false) }
     var restPresetMenuExpanded by remember { mutableStateOf(false) }
@@ -347,7 +394,7 @@ fun ActiveWorkoutSessionSheet(
                 val draft = item.rows.getOrNull(idx) ?: item.rows.lastOrNull()
                 val prevRef = prevSets.getOrNull(idx) ?: prevSets.lastOrNull()
                 if (matched != null) {
-                    ActiveSetRowUI(
+                    val baseRow = ActiveSetRowUI(
                         weightText = WorkoutSetLogEntity.cleanNumber(matched.weight),
                         repsText = matched.reps.toString(),
                         previousSummary = formatPrevious(prevRef),
@@ -356,19 +403,33 @@ fun ActiveWorkoutSessionSheet(
                         isPR = matched.isPR,
                         inclineText = if (matched.inclinePercent > 0.0) WorkoutSetLogEntity.cleanNumber(matched.inclinePercent) else "",
                         speedText = if (matched.speedKmh > 0.0) WorkoutSetLogEntity.cleanNumber(matched.speedKmh) else "",
+                        resistanceText = if (matched.resistanceLevel > 0) matched.resistanceLevel.toString() else "",
                         distanceText = if (matched.distanceKm > 0.0) WorkoutSetLogEntity.cleanNumber(matched.distanceKm) else "",
                         caloriesText = if (matched.caloriesBurned > 0.0) matched.caloriesBurned.roundToInt().toString() else ""
                     )
+                    if (item.phase == WorkoutPhase.CARDIO) {
+                        val autoEst = estimateCardioRowKcal(item.equipmentKey, item.equipmentName, baseRow)
+                        val isCustom = matched.caloriesBurned > 0.0 && abs(matched.caloriesBurned - autoEst) > 2.0
+                        val resolved = baseRow.copy(isCaloriesManuallyEdited = isCustom)
+                        if (matched.caloriesBurned > 0.0) resolved else withAutoCardioCalories(item.equipmentKey, item.equipmentName, item.phase, resolved)
+                    } else {
+                        baseRow
+                    }
                 } else {
                     val w = draft?.weight ?: if (item.isTimed) 15.0 else 20.0
                     val r = draft?.reps ?: if (item.isTimed) 1 else 10
-                    ActiveSetRowUI(
+                    val prevCardio = if (item.phase == WorkoutPhase.CARDIO) prevRef else null
+                    val rawRow = ActiveSetRowUI(
                         weightText = WorkoutSetLogEntity.cleanNumber(w),
                         repsText = r.coerceAtLeast(1).toString(),
                         previousSummary = formatPrevious(prevRef),
                         isCompleted = false,
-                        savedLogId = null
+                        savedLogId = null,
+                        inclineText = prevCardio?.takeIf { it.inclinePercent > 0.0 }?.let { WorkoutSetLogEntity.cleanNumber(it.inclinePercent) } ?: "",
+                        speedText = prevCardio?.takeIf { it.speedKmh > 0.0 }?.let { WorkoutSetLogEntity.cleanNumber(it.speedKmh) } ?: "",
+                        resistanceText = prevCardio?.takeIf { it.resistanceLevel > 0 }?.resistanceLevel?.toString() ?: ""
                     )
+                    withAutoCardioCalories(item.equipmentKey, item.equipmentName, item.phase, rawRow)
                 }
             }
             built.add(
@@ -404,6 +465,21 @@ fun ActiveWorkoutSessionSheet(
             restTimer.restore(currentSession.restEndsAt)
             reloadBlocks(allLogs)
             if (openPickerOnAppear && blocks.isEmpty()) showAddExercisePicker = true
+        }
+    }
+
+    LaunchedEffect(effectiveBodyWeightKg) {
+        if (!initialized) return@LaunchedEffect
+        for (i in blocks.indices) {
+            val b = blocks[i]
+            if (b.phase == WorkoutPhase.CARDIO) {
+                val updatedRows = b.rows.map { r ->
+                    withAutoCardioCalories(b.equipmentKey, b.equipmentName, b.phase, r)
+                }
+                if (updatedRows != b.rows) {
+                    blocks[i] = b.copy(rows = updatedRows)
+                }
+            }
         }
     }
 
@@ -470,6 +546,26 @@ fun ActiveWorkoutSessionSheet(
 
         val weightVal = (row.weightText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
         val repsVal = if (block.isTimed) 1 else (row.repsText.toIntOrNull() ?: 10).coerceAtLeast(1)
+        val inclineVal = (row.inclineText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+        val speedVal = (row.speedText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+        val resistanceVal = (row.resistanceText.trim().toIntOrNull() ?: 0).coerceAtLeast(0)
+        val distanceVal = (row.distanceText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+        val explicitKcal = row.caloriesText.trim().replace(',', '.').toDoubleOrNull()
+        val resolvedCalories = when {
+            explicitKcal != null && explicitKcal >= 0.0 -> explicitKcal
+            block.isTimed -> WorkoutCalorieEstimator.estimateTimedPhaseCalories(
+                phase = block.phase,
+                equipmentKey = block.equipmentKey,
+                equipmentName = block.equipmentName,
+                durationMinutes = weightVal,
+                bodyWeightKg = effectiveBodyWeightKg,
+                inclinePercent = inclineVal,
+                speedKmh = speedVal,
+                resistanceLevel = resistanceVal,
+                distanceKm = distanceVal
+            )
+            else -> 0.0
+        }
         val newLog = WorkoutSetLogEntity(
             dayKey = currentSession.dayKey,
             performedAt = DayKeyFormatter.combineDateWithCurrentTime(sessionDate),
@@ -481,16 +577,25 @@ fun ActiveWorkoutSessionSheet(
             weight = weightVal,
             unit = block.unit,
             reps = repsVal,
-            inclinePercent = (row.inclineText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
-            speedKmh = (row.speedText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
-            distanceKm = (row.distanceText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
-            caloriesBurned = (row.caloriesText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+            inclinePercent = inclineVal,
+            speedKmh = speedVal,
+            resistanceLevel = resistanceVal,
+            distanceKm = distanceVal,
+            caloriesBurned = resolvedCalories,
             sessionId = currentSession.id,
             sessionItemId = block.id
         )
 
         val updatedRows = block.rows.toMutableList()
-        updatedRows[rowIdx] = row.copy(isCompleted = true, savedLogId = newLog.id)
+        updatedRows[rowIdx] = row.copy(
+            isCompleted = true,
+            savedLogId = newLog.id,
+            caloriesText = if (block.phase == WorkoutPhase.CARDIO && row.caloriesText.isBlank() && resolvedCalories > 0.0) {
+                resolvedCalories.roundToInt().toString()
+            } else {
+                row.caloriesText
+            }
+        )
         blocks[blockIdx] = block.copy(rows = updatedRows)
 
         if (block.phase == WorkoutPhase.STRENGTH && !block.isTimed) {
@@ -521,6 +626,26 @@ fun ActiveWorkoutSessionSheet(
         val logId = row.savedLogId ?: return
         val w = (row.weightText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
         val r = if (block.isTimed) 1 else (row.repsText.toIntOrNull() ?: 10).coerceAtLeast(1)
+        val inclineVal = (row.inclineText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+        val speedVal = (row.speedText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+        val resistanceVal = (row.resistanceText.trim().toIntOrNull() ?: 0).coerceAtLeast(0)
+        val distanceVal = (row.distanceText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+        val explicitKcal = row.caloriesText.trim().replace(',', '.').toDoubleOrNull()
+        val resolvedCalories = when {
+            explicitKcal != null && explicitKcal >= 0.0 -> explicitKcal
+            block.isTimed -> WorkoutCalorieEstimator.estimateTimedPhaseCalories(
+                phase = block.phase,
+                equipmentKey = block.equipmentKey,
+                equipmentName = block.equipmentName,
+                durationMinutes = w,
+                bodyWeightKg = effectiveBodyWeightKg,
+                inclinePercent = inclineVal,
+                speedKmh = speedVal,
+                resistanceLevel = resistanceVal,
+                distanceKm = distanceVal
+            )
+            else -> 0.0
+        }
         scope.launch {
             val existing = app.database.workoutDao().getLogsForDay(currentSession.dayKey).firstOrNull { it.id == logId }
             if (existing != null) {
@@ -528,10 +653,11 @@ fun ActiveWorkoutSessionSheet(
                     existing.copy(
                         weight = w,
                         reps = r,
-                        inclinePercent = (row.inclineText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
-                        speedKmh = (row.speedText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
-                        distanceKm = (row.distanceText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
-                        caloriesBurned = (row.caloriesText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                        inclinePercent = inclineVal,
+                        speedKmh = speedVal,
+                        resistanceLevel = resistanceVal,
+                        distanceKm = distanceVal,
+                        caloriesBurned = resolvedCalories
                     )
                 )
                 recomputePRInDb(block.equipmentKey, block.unit)
@@ -585,6 +711,34 @@ fun ActiveWorkoutSessionSheet(
     val totalStrengthSets = blocks.filter { !it.isTimed }.sumOf { it.rows.size }
     val doneStrengthSets = blocks.filter { !it.isTimed }.sumOf { it.completedCount }
     val totalActualDone = blocks.sumOf { it.completedCount }
+    val liveCompletedBurnKcal = blocks.sumOf { block ->
+        block.rows.filter { it.isCompleted }.sumOf { row ->
+            if (block.isTimed) {
+                val explicit = row.caloriesText.trim().replace(',', '.').toDoubleOrNull()
+                if (explicit != null && explicit > 0.0) explicit
+                else WorkoutCalorieEstimator.estimateTimedPhaseCalories(
+                    phase = block.phase,
+                    equipmentKey = block.equipmentKey,
+                    equipmentName = block.equipmentName,
+                    durationMinutes = (row.weightText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+                    bodyWeightKg = effectiveBodyWeightKg,
+                    inclinePercent = (row.inclineText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+                    speedKmh = (row.speedText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+                    resistanceLevel = (row.resistanceText.trim().toIntOrNull() ?: 0).coerceAtLeast(0),
+                    distanceKm = (row.distanceText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                )
+            } else {
+                WorkoutCalorieEstimator.estimateStrengthSetCalories(
+                    categoryKey = block.categoryKey,
+                    equipmentName = block.equipmentName,
+                    weight = (row.weightText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+                    unit = block.unit,
+                    reps = (row.repsText.trim().toIntOrNull() ?: 10).coerceAtLeast(1),
+                    bodyWeightKg = effectiveBodyWeightKg
+                )
+            }
+        }
+    }.roundToInt()
     val completionFraction = run {
         val denom = max(1, blocks.sumOf { max(1, it.rows.size) })
         (totalActualDone.toFloat() / denom.toFloat()).coerceIn(0f, 1f)
@@ -612,10 +766,10 @@ fun ActiveWorkoutSessionSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(onClick = { persistDraftItems(); onDismiss() }) {
-                    Text("收起", color = MaterialTheme.colorScheme.onSurface)
+                    Text(tr("收起"), color = MaterialTheme.colorScheme.onSurface)
                 }
                 Text(
-                    text = currentSession.title.ifBlank { "训练执行中" },
+                    text = currentSession.title.ifBlank { tr("训练执行中") },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -626,7 +780,7 @@ fun ActiveWorkoutSessionSheet(
                 )
                 TextButton(onClick = { showAddExercisePicker = true }) {
                     Icon(Icons.Rounded.Add, contentDescription = null, tint = NornirColors.TrainAccent, modifier = Modifier.size(18.dp))
-                    Text("动作", color = NornirColors.TrainAccent, fontWeight = FontWeight.SemiBold)
+                    Text(tr("动作"), color = NornirColors.TrainAccent, fontWeight = FontWeight.SemiBold)
                 }
                 Box {
                     IconButton(onClick = { showOverflowMenu = true }, modifier = Modifier.size(36.dp)) {
@@ -662,11 +816,32 @@ fun ActiveWorkoutSessionSheet(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(Modifier.weight(1f))
-                        Text(
-                            text = if (totalStrengthSets > 0) "$completedExercises/$totalExercises 动作 · $doneStrengthSets/$totalStrengthSets 组" else "$completedExercises/$totalExercises 项",
-                            style = MaterialTheme.typography.labelMedium.tabular(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (totalStrengthSets > 0) "$completedExercises/$totalExercises 动作 · $doneStrengthSets/$totalStrengthSets 组" else "$completedExercises/$totalExercises 项",
+                                style = MaterialTheme.typography.labelMedium.tabular(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (liveCompletedBurnKcal > 0) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.LocalFireDepartment,
+                                        contentDescription = null,
+                                        tint = NornirColors.TrainAccent,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "约 $liveCompletedBurnKcal kcal",
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = NornirColors.TrainAccent
+                                    )
+                                }
+                            }
+                        }
                         Spacer(Modifier.width(8.dp))
                         Box {
                             Surface(
@@ -729,11 +904,13 @@ fun ActiveWorkoutSessionSheet(
                     blocks.forEachIndexed { idx, block ->
                         LiveExerciseCard(
                             block = block,
+                            effectiveBodyWeightKg = effectiveBodyWeightKg,
                             onToggleExpand = { blocks[idx] = block.copy(isExpanded = !block.isExpanded) },
                             onToggleCardioExtras = { blocks[idx] = block.copy(showCardioExtras = !block.showCardioExtras) },
                             onWeightChange = { rIdx, newVal ->
                                 val m = block.rows.toMutableList()
-                                m[rIdx] = m[rIdx].copy(weightText = newVal)
+                                val updated = m[rIdx].copy(weightText = newVal)
+                                m[rIdx] = withAutoCardioCalories(block.equipmentKey, block.equipmentName, block.phase, updated)
                                 blocks[idx] = block.copy(rows = m)
                                 if (m[rIdx].isCompleted) updatePersistedSet(idx, rIdx)
                                 persistDraftItems()
@@ -747,7 +924,8 @@ fun ActiveWorkoutSessionSheet(
                             },
                             onCardioExtraChange = { rIdx, updater ->
                                 val m = block.rows.toMutableList()
-                                m[rIdx] = updater(m[rIdx])
+                                val updated = updater(m[rIdx])
+                                m[rIdx] = withAutoCardioCalories(block.equipmentKey, block.equipmentName, block.phase, updated)
                                 blocks[idx] = block.copy(rows = m)
                                 if (m[rIdx].isCompleted) updatePersistedSet(idx, rIdx)
                             },
@@ -812,7 +990,7 @@ fun ActiveWorkoutSessionSheet(
                         .padding(bottom = 12.dp)
                         .height(52.dp)
                 ) {
-                    Text("结束今日训练", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(tr("结束今日训练"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -891,13 +1069,19 @@ fun ActiveWorkoutSessionSheet(
                     val item = WorkoutPlanResolver.buildSessionItem(eq, allLogs)
                     val prev = WorkoutPlanResolver.latestSessionLogs(eq.remoteKey, item.phase, allLogs, currentSession.id, currentSession.dayKey)
                     val rowsUI = item.rows.mapIndexed { rIdx, r ->
-                        ActiveSetRowUI(
+                        val prevRef = prev.getOrNull(rIdx) ?: prev.lastOrNull()
+                        val prevCardio = if (item.phase == WorkoutPhase.CARDIO) prevRef else null
+                        val raw = ActiveSetRowUI(
                             weightText = WorkoutSetLogEntity.cleanNumber(r.weight),
                             repsText = r.reps.toString(),
-                            previousSummary = formatPrevious(prev.getOrNull(rIdx) ?: prev.lastOrNull()),
+                            previousSummary = formatPrevious(prevRef),
                             isCompleted = false,
-                            savedLogId = null
+                            savedLogId = null,
+                            inclineText = prevCardio?.takeIf { it.inclinePercent > 0.0 }?.let { WorkoutSetLogEntity.cleanNumber(it.inclinePercent) } ?: "",
+                            speedText = prevCardio?.takeIf { it.speedKmh > 0.0 }?.let { WorkoutSetLogEntity.cleanNumber(it.speedKmh) } ?: "",
+                            resistanceText = prevCardio?.takeIf { it.resistanceLevel > 0 }?.resistanceLevel?.toString() ?: ""
                         )
+                        withAutoCardioCalories(item.equipmentKey, item.equipmentName, item.phase, raw)
                     }
                     blocks.add(
                         ActiveExerciseBlockUI(
@@ -933,6 +1117,7 @@ fun ActiveWorkoutSessionSheet(
 @Composable
 private fun LiveExerciseCard(
     block: ActiveExerciseBlockUI,
+    effectiveBodyWeightKg: Double,
     onToggleExpand: () -> Unit,
     onToggleCardioExtras: () -> Unit,
     onWeightChange: (Int, String) -> Unit,
@@ -945,6 +1130,9 @@ private fun LiveExerciseCard(
     onRemoveBlock: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val cardioSpec = remember(block.equipmentKey, block.equipmentName) {
+        CardioEquipmentSpec.resolve(block.equipmentKey, block.equipmentName)
+    }
 
     NornirCard(contentPadding = PaddingValues(14.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -960,7 +1148,27 @@ private fun LiveExerciseCard(
                         tint = if (block.isAllCompleted) NornirColors.TrainAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                         modifier = Modifier.size(18.dp)
                     )
-                    Text(block.equipmentName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(L10n.equipmentName(block.equipmentKey, block.equipmentName), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!block.isTimed) {
+                        val blockKcal = block.rows.filter { it.isCompleted }.sumOf { row ->
+                            WorkoutCalorieEstimator.estimateStrengthSetCalories(
+                                categoryKey = block.categoryKey,
+                                equipmentName = block.equipmentName,
+                                weight = (row.weightText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+                                unit = block.unit,
+                                reps = (row.repsText.trim().toIntOrNull() ?: 10).coerceAtLeast(1),
+                                bodyWeightKg = effectiveBodyWeightKg
+                            )
+                        }.roundToInt()
+                        if (blockKcal > 0) {
+                            Text(
+                                "~$blockKcal kcal",
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                fontWeight = FontWeight.SemiBold,
+                                color = NornirColors.TrainAccent
+                            )
+                        }
+                    }
                     if (!block.isExpanded) {
                         Text(
                             if (block.isTimed) (if (block.isAllCompleted) "已完成" else "${block.rows.firstOrNull()?.weightText ?: "15"}分")
@@ -988,6 +1196,32 @@ private fun LiveExerciseCard(
             if (block.isExpanded) {
                 if (block.isTimed) {
                     val row = block.rows.firstOrNull() ?: ActiveSetRowUI(weightText = "15", repsText = "1", previousSummary = "—", isCompleted = false, savedLogId = null)
+                    val autoEstimatedKcal = remember(
+                        block.equipmentKey,
+                        block.equipmentName,
+                        block.phase,
+                        row.weightText,
+                        row.inclineText,
+                        row.speedText,
+                        row.resistanceText,
+                        row.distanceText,
+                        effectiveBodyWeightKg
+                    ) {
+                        val mins = (row.weightText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                        WorkoutCalorieEstimator.estimateTimedPhaseCalories(
+                            phase = block.phase,
+                            equipmentKey = block.equipmentKey,
+                            equipmentName = block.equipmentName,
+                            durationMinutes = mins,
+                            bodyWeightKg = effectiveBodyWeightKg,
+                            inclinePercent = (row.inclineText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+                            speedKmh = (row.speedText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+                            resistanceLevel = (row.resistanceText.trim().toIntOrNull() ?: 0).coerceAtLeast(0),
+                            distanceKm = (row.distanceText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                        ).roundToInt()
+                    }
+                    val displayKcal = row.caloriesText.trim().replace(',', '.').toDoubleOrNull()?.roundToInt() ?: autoEstimatedKcal
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -998,21 +1232,37 @@ private fun LiveExerciseCard(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(block.phase.title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("时长（分钟）", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(block.phase.title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (displayKcal > 0) {
+                                    Text(
+                                        text = if (row.isCaloriesManuallyEdited) "消耗 $displayKcal kcal" else "约 $displayKcal kcal",
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        fontWeight = FontWeight.Medium,
+                                        color = NornirColors.TrainAccent
+                                    )
+                                }
+                            }
+                            Text(tr("时长（分钟）"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                         }
-                        CompactNumericCell(value = row.weightText, isDecimal = true, onValueChange = { onWeightChange(0, it) }, modifier = Modifier.width(78.dp))
+                        CompactNumericCell(value = row.weightText, isDecimal = true, onValueChange = { onWeightChange(0, it) }, modifier = Modifier.width(84.dp))
                         SetCheckTile(isCompleted = row.isCompleted, isPR = false, onClick = { onToggleComplete(0) })
                     }
 
                     if (block.phase == WorkoutPhase.CARDIO) {
                         Row(
-                            modifier = Modifier.clickable(onClick = onToggleCardioExtras).padding(vertical = 2.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onToggleCardioExtras)
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                if (block.showCardioExtras) "收起有氧参数" else "补充坡度、速度、距离或消耗",
+                                if (block.showCardioExtras) tr("收起有氧参数") else cardioSpec.localizedCollapsedPrompt,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1020,23 +1270,57 @@ private fun LiveExerciseCard(
                         }
 
                         if (block.showCardioExtras) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                InlineExtraInput("坡度 %", row.inclineText, { v -> onCardioExtraChange(0) { it.copy(inclineText = v) } }, Modifier.weight(1f))
-                                InlineExtraInput("速度", row.speedText, { v -> onCardioExtraChange(0) { it.copy(speedText = v) } }, Modifier.weight(1f))
-                            }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                InlineExtraInput("距离 km", row.distanceText, { v -> onCardioExtraChange(0) { it.copy(distanceText = v) } }, Modifier.weight(1f))
-                                InlineExtraInput("消耗 kcal", row.caloriesText, { v -> onCardioExtraChange(0) { it.copy(caloriesText = v) } }, Modifier.weight(1f))
+                            cardioSpec.fields.chunked(2).forEach { pair ->
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    pair.forEach { field ->
+                                        val currentValue = when (field.kind) {
+                                            CardioMetricKind.INCLINE -> row.inclineText
+                                            CardioMetricKind.SPEED -> row.speedText
+                                            CardioMetricKind.RESISTANCE -> row.resistanceText
+                                            CardioMetricKind.DISTANCE -> row.distanceText
+                                            CardioMetricKind.CALORIES -> row.caloriesText
+                                        }
+                                        val hint = if (field.kind == CardioMetricKind.CALORIES && autoEstimatedKcal > 0) {
+                                            "~$autoEstimatedKcal"
+                                        } else {
+                                            "—"
+                                        }
+                                        InlineExtraInput(
+                                            label = field.localizedShortLabel,
+                                            value = currentValue,
+                                            placeholder = hint,
+                                            isDecimal = field.isDecimal,
+                                            onValueChange = { v ->
+                                                onCardioExtraChange(0) { cur ->
+                                                    when (field.kind) {
+                                                        CardioMetricKind.INCLINE -> cur.copy(inclineText = v)
+                                                        CardioMetricKind.SPEED -> cur.copy(speedText = v)
+                                                        CardioMetricKind.RESISTANCE -> cur.copy(resistanceText = v)
+                                                        CardioMetricKind.DISTANCE -> cur.copy(distanceText = v)
+                                                        CardioMetricKind.CALORIES -> cur.copy(
+                                                            caloriesText = v,
+                                                            isCaloriesManuallyEdited = v.isNotBlank()
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    if (pair.size == 1) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
                             }
                         }
                     }
                 } else {
                     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("组", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.width(24.dp))
-                        Text("上次", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(62.dp))
+                        Text(tr("组"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.width(24.dp))
+                        Text(tr("上次"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(62.dp))
                         Text(block.unit, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-                        Text("次数", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.width(64.dp))
-                        Text("完成", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.width(42.dp))
+                        Text(tr("次数"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.width(64.dp))
+                        Text(tr("完成"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.width(42.dp))
                     }
 
                     block.rows.forEachIndexed { rIdx, row ->
@@ -1082,12 +1366,12 @@ private fun LiveExerciseCard(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, tint = NornirColors.TrainAccent, modifier = Modifier.size(14.dp))
-                                Text("加一组", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = NornirColors.TrainAccent)
+                                Text(tr("加一组"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = NornirColors.TrainAccent)
                             }
                         }
                         if (block.rows.size > 1 && !block.rows.last().isCompleted) {
                             TextButton(onClick = onRemoveLastSet, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
-                                Text("删尾组", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(tr("删尾组"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -1098,18 +1382,74 @@ private fun LiveExerciseCard(
 }
 
 @Composable
-private fun InlineExtraInput(label: String, value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier) {
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(10.dp), modifier = modifier) {
-        Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+private fun InlineExtraInput(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "—",
+    isDecimal: Boolean = true
+) {
+    val focusRequester = remember { FocusRequester() }
+    val interactionSource = remember { MutableInteractionSource() }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+            .heightIn(min = 42.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null
+            ) {
+                focusRequester.requestFocus()
+            }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (isDecimal) KeyboardType.Decimal else KeyboardType.Number
+                ),
                 cursorBrush = SolidColor(NornirColors.TrainAccent),
-                textStyle = MaterialTheme.typography.labelMedium.tabular().copy(fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, color = MaterialTheme.colorScheme.onSurface),
-                modifier = Modifier.width(48.dp)
+                textStyle = MaterialTheme.typography.bodySmall.tabular().copy(
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.End,
+                    color = MaterialTheme.colorScheme.onSurface
+                ),
+                decorationBox = { inner ->
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        if (value.isEmpty()) {
+                            Text(
+                                text = placeholder,
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                maxLines = 1
+                            )
+                        }
+                        inner()
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(focusRequester)
             )
         }
     }
@@ -1122,29 +1462,38 @@ private fun CompactNumericCell(
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = if (isDecimal) KeyboardType.Decimal else KeyboardType.Number),
-        cursorBrush = SolidColor(NornirColors.TrainAccent),
-        textStyle = MaterialTheme.typography.bodyMedium.tabular().copy(
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurface
-        ),
-        decorationBox = { inner ->
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
-                contentAlignment = Alignment.Center
-            ) { inner() }
-        },
+    val focusRequester = remember { FocusRequester() }
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
         modifier = modifier
-    )
+            .height(40.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null
+            ) {
+                focusRequester.requestFocus()
+            }
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = if (isDecimal) KeyboardType.Decimal else KeyboardType.Number),
+            cursorBrush = SolidColor(NornirColors.TrainAccent),
+            textStyle = MaterialTheme.typography.bodyMedium.tabular().copy(
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurface
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focusRequester)
+        )
+    }
 }
 
 @Composable
@@ -1179,7 +1528,13 @@ private data class CompletedEditRow(
     val logId: String,
     val setIndex: Int,
     val weightText: String,
-    val repsText: String
+    val repsText: String,
+    val inclineText: String = "",
+    val speedText: String = "",
+    val resistanceText: String = "",
+    val distanceText: String = "",
+    val caloriesText: String = "",
+    val isCaloriesManuallyEdited: Boolean = false
 )
 
 private data class CompletedEditGroup(
@@ -1206,11 +1561,35 @@ fun CompletedWorkoutEditorSheet(
     val haptic = LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val sessionDate = remember(session.dayKey) { DayKeyFormatter.dateFromDayKey(session.dayKey) ?: LocalDate.now() }
+    val config by app.configStore.configFlow.collectAsState()
+    val bodyRecords by app.database.bodyMetricDao().observeAllRecords().collectAsState(initial = emptyList())
+    val effectiveBodyWeightKg = remember(bodyRecords, config.bodySex) {
+        WorkoutCalorieEstimator.effectiveBodyWeightKg(
+            latestRecordedKg = bodyRecords.firstOrNull { it.hasWeight }?.weightKg,
+            sex = config.bodySex
+        )
+    }
 
     var durationMinutes by remember(session.id) {
         mutableIntStateOf(max(1, (session.durationSeconds / 60.0).roundToInt()))
     }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    fun recomputeEditCardioKcal(group: CompletedEditGroup, row: CompletedEditRow): CompletedEditRow {
+        if (group.phase != WorkoutPhase.CARDIO || row.isCaloriesManuallyEdited) return row
+        val mins = (row.weightText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+        val est = WorkoutCalorieEstimator.estimateCardioCalories(
+            equipmentKey = group.equipmentKey,
+            equipmentName = group.equipmentName,
+            durationMinutes = mins,
+            bodyWeightKg = effectiveBodyWeightKg,
+            inclinePercent = (row.inclineText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+            speedKmh = (row.speedText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+            resistanceLevel = (row.resistanceText.trim().toIntOrNull() ?: 0).coerceAtLeast(0),
+            distanceKm = (row.distanceText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+        )
+        return row.copy(caloriesText = if (est > 0.0) est.roundToInt().toString() else "")
+    }
 
     val groups = remember(session.id) {
         val recorded = allLogs
@@ -1235,11 +1614,34 @@ fun CompletedWorkoutEditorSheet(
                         phase = first.phase,
                         unit = first.unit,
                         rows = list.mapIndexed { idx, log ->
+                            val autoEst = if (first.phase == WorkoutPhase.CARDIO) {
+                                WorkoutCalorieEstimator.estimateCardioCalories(
+                                    equipmentKey = first.equipmentKey,
+                                    equipmentName = first.equipmentNameSnapshot,
+                                    durationMinutes = log.durationMinutes,
+                                    bodyWeightKg = effectiveBodyWeightKg,
+                                    inclinePercent = log.inclinePercent,
+                                    speedKmh = log.speedKmh,
+                                    resistanceLevel = log.resistanceLevel,
+                                    distanceKm = log.distanceKm
+                                )
+                            } else 0.0
+                            val isCustom = log.caloriesBurned > 0.0 && abs(log.caloriesBurned - autoEst) > 2.0
                             CompletedEditRow(
                                 logId = log.id,
                                 setIndex = idx + 1,
                                 weightText = WorkoutSetLogEntity.cleanNumber(log.weight),
-                                repsText = log.reps.toString()
+                                repsText = log.reps.toString(),
+                                inclineText = if (log.inclinePercent > 0.0) WorkoutSetLogEntity.cleanNumber(log.inclinePercent) else "",
+                                speedText = if (log.speedKmh > 0.0) WorkoutSetLogEntity.cleanNumber(log.speedKmh) else "",
+                                resistanceText = if (log.resistanceLevel > 0) log.resistanceLevel.toString() else "",
+                                distanceText = if (log.distanceKm > 0.0) WorkoutSetLogEntity.cleanNumber(log.distanceKm) else "",
+                                caloriesText = when {
+                                    log.caloriesBurned > 0.0 -> log.caloriesBurned.roundToInt().toString()
+                                    autoEst > 0.0 -> autoEst.roundToInt().toString()
+                                    else -> ""
+                                },
+                                isCaloriesManuallyEdited = isCustom
                             )
                         }
                     )
@@ -1278,7 +1680,37 @@ fun CompletedWorkoutEditorSheet(
                                         val orig = existingById[r.logId] ?: continue
                                         val w = (r.weightText.replace(',', '.').toDoubleOrNull() ?: orig.weight).coerceAtLeast(0.0)
                                         val reps = if (g.isTimed) 1 else (r.repsText.toIntOrNull() ?: orig.reps).coerceAtLeast(1)
-                                        toUpdate.add(orig.copy(weight = w, reps = reps))
+                                        if (g.phase == WorkoutPhase.CARDIO) {
+                                            val inc = (r.inclineText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                                            val spd = (r.speedText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                                            val res = (r.resistanceText.trim().toIntOrNull() ?: 0).coerceAtLeast(0)
+                                            val dist = (r.distanceText.replace(',', '.').toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                                            val explicitKcal = r.caloriesText.trim().replace(',', '.').toDoubleOrNull()
+                                            val kcal = explicitKcal?.coerceAtLeast(0.0)
+                                                ?: WorkoutCalorieEstimator.estimateCardioCalories(
+                                                    equipmentKey = g.equipmentKey,
+                                                    equipmentName = g.equipmentName,
+                                                    durationMinutes = w,
+                                                    bodyWeightKg = effectiveBodyWeightKg,
+                                                    inclinePercent = inc,
+                                                    speedKmh = spd,
+                                                    resistanceLevel = res,
+                                                    distanceKm = dist
+                                                )
+                                            toUpdate.add(
+                                                orig.copy(
+                                                    weight = w,
+                                                    reps = reps,
+                                                    inclinePercent = inc,
+                                                    speedKmh = spd,
+                                                    resistanceLevel = res,
+                                                    distanceKm = dist,
+                                                    caloriesBurned = kcal
+                                                )
+                                            )
+                                        } else {
+                                            toUpdate.add(orig.copy(weight = w, reps = reps))
+                                        }
                                         if (g.phase == WorkoutPhase.STRENGTH) affectedPairs.add(g.equipmentKey to g.unit)
                                     }
                                 }
@@ -1351,19 +1783,58 @@ fun CompletedWorkoutEditorSheet(
                                 Text(if (group.isTimed) group.phase.title else "${group.rows.size} 组", style = MaterialTheme.typography.labelMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             if (group.isTimed) {
+                                val cardioSpec = remember(group.equipmentKey, group.equipmentName) {
+                                    CardioEquipmentSpec.resolve(group.equipmentKey, group.equipmentName)
+                                }
                                 group.rows.forEachIndexed { rIdx, row ->
-                                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        Text("时长（分钟）", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                                        CompactNumericCell(
-                                            value = row.weightText,
-                                            isDecimal = true,
-                                            onValueChange = { v ->
-                                                val m = group.rows.toMutableList()
-                                                m[rIdx] = row.copy(weightText = v)
-                                                groups[gIdx] = group.copy(rows = m)
-                                            },
-                                            modifier = Modifier.width(86.dp)
-                                        )
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("时长（分钟）", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                                            CompactNumericCell(
+                                                value = row.weightText,
+                                                isDecimal = true,
+                                                onValueChange = { v ->
+                                                    val m = group.rows.toMutableList()
+                                                    m[rIdx] = recomputeEditCardioKcal(group, row.copy(weightText = v))
+                                                    groups[gIdx] = group.copy(rows = m)
+                                                },
+                                                modifier = Modifier.width(86.dp)
+                                            )
+                                        }
+                                        if (group.phase == WorkoutPhase.CARDIO) {
+                                            cardioSpec.fields.chunked(2).forEach { pair ->
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    pair.forEach { field ->
+                                                        val curVal = when (field.kind) {
+                                                            CardioMetricKind.INCLINE -> row.inclineText
+                                                            CardioMetricKind.SPEED -> row.speedText
+                                                            CardioMetricKind.RESISTANCE -> row.resistanceText
+                                                            CardioMetricKind.DISTANCE -> row.distanceText
+                                                            CardioMetricKind.CALORIES -> row.caloriesText
+                                                        }
+                                                        InlineExtraInput(
+                                                            label = field.shortLabel,
+                                                            value = curVal,
+                                                            isDecimal = field.isDecimal,
+                                                            onValueChange = { v ->
+                                                                val m = group.rows.toMutableList()
+                                                                val updated = when (field.kind) {
+                                                                    CardioMetricKind.INCLINE -> row.copy(inclineText = v)
+                                                                    CardioMetricKind.SPEED -> row.copy(speedText = v)
+                                                                    CardioMetricKind.RESISTANCE -> row.copy(resistanceText = v)
+                                                                    CardioMetricKind.DISTANCE -> row.copy(distanceText = v)
+                                                                    CardioMetricKind.CALORIES -> row.copy(caloriesText = v, isCaloriesManuallyEdited = v.isNotBlank())
+                                                                }
+                                                                m[rIdx] = recomputeEditCardioKcal(group, updated)
+                                                                groups[gIdx] = group.copy(rows = m)
+                                                            },
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                    }
+                                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             } else {

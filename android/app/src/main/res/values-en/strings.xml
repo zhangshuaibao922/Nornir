@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nornir</string>
+    <string name="notification_listener_label">Nornir Bank SMS Auto Bookkeeping</string>
+    <string name="qs_tile_label">Scan Receipt</string>
+    <string name="shortcut_train_short">Log Set</string>
+    <string name="shortcut_train_long">Log gym workout</string>
+    <string name="shortcut_meal_short">Snap Meal</string>
+    <string name="shortcut_meal_long">Snap meal calories</string>
+    <string name="shortcut_spend_short">Add Spend</string>
+    <string name="shortcut_spend_long">Quick log expense</string>
+    <string name="widget_nornir_label">Little Norn · Train &amp; Meals</string>
+    <string name="widget_nornir_description">Smart mealtime nudges, live workout progress, quick set &amp; rest controls, and active training streak.</string>
+    <string name="widget_mascot_cd">Little Norn</string>
+</resources>

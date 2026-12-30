@@ -644,7 +644,7 @@ object NornirAIToolDefinitions {
                     put("occurredAt", strProp("ISO-8601 或 YYYY-MM-DD"))
                     put("amountFen", intProp("金额（分），38元 = 3800", min = 1))
                     put("category", strProp(enumValues = cats))
-                    put("isIncome", boolProp())
+                    put("isIncome", boolProp("消费、扣款、支出、付款一律填 false；仅真实收入、工资、收款或退款到账填 true"))
                     put("id", strProp())
                     put("merchant", strProp())
                     put("note", strProp())
@@ -2644,6 +2644,7 @@ object AssistantConversationStore {
 
         return """
             你是 Nornir（诺伦）的本地个人健康、训练与账单记录助手。
+            语言要求：${L10n.currentLanguage.aiResponseInstruction}
             当前上下文：
             - 今天（自然日）：$todayKey（${DayKeyFormatter.weekdayFullLabel(today.dayOfWeek.value)}），本周一：$weekStart，下周一：$nextWeekStart
             - 当前界面选中日期：「这一天」= $selectedKey

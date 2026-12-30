@@ -21,7 +21,7 @@ cd android
 ./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 
-# 精简真机直装版（R8 压缩 + 资源裁剪 + ARM64/ARMv7，约 31.8 MB；未配置正式密钥环境变量时自动使用本地 debug 签名便于直接安装）
+# 精简真机直装版（R8 压缩 + 资源裁剪 + ARM64/ARMv7，约 31.6 MB；未配置正式密钥环境变量时自动使用本地 debug 签名便于直接安装）
 ./gradlew assembleRelease
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```

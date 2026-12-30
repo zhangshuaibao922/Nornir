@@ -14,12 +14,16 @@ struct MealsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Query(sort: \MealRecord.occurredAt, order: .reverse) private var allMeals: [MealRecord]
+    @Query(sort: \WorkoutSetLog.performedAt, order: .reverse) private var allWorkoutLogs: [WorkoutSetLog]
+    @Query(sort: \WorkoutSession.updatedAt, order: .reverse) private var allWorkoutSessions: [WorkoutSession]
+    @Query(sort: \BodyMetricRecord.recordedAt, order: .reverse) private var bodyRecords: [BodyMetricRecord]
 
     @Binding var selectedDate: Date
     let onOpenAssistant: () -> Void
     let onOpenSettings: () -> Void
     let onOpenAISettings: () -> Void
     let onOpenMealsGoal: () -> Void
+    var onOpenTrain: () -> Void = {}
 
     @State private var config = AIConfigStore.shared
     @State private var showCamera = false
@@ -90,6 +94,23 @@ struct MealsView: View {
 
     private var totalFat: Double {
         effectiveDayMeals.reduce(0) { $0 + $1.effectiveFat }
+    }
+
+    private var effectiveBodyWeightKg: Double {
+        WorkoutCalorieEstimator.effectiveBodyWeightKg(
+            latestRecordedKg: bodyRecords.first(where: \.hasWeight)?.weightKg,
+            sex: config.bodySex
+        )
+    }
+
+    private var dayWorkoutBurn: DailyWorkoutBurnSummary {
+        let dayLogs = allWorkoutLogs.filter { $0.dayKey == selectedDayKey }
+        let daySessions = allWorkoutSessions.filter { $0.dayKey == selectedDayKey }
+        return WorkoutCalorieEstimator.dailyBurnSummary(
+            logs: dayLogs,
+            sessions: daySessions,
+            bodyWeightKg: effectiveBodyWeightKg
+        )
     }
 
     private var frequentMeals: [MealRecord] {
@@ -355,16 +376,49 @@ struct MealsView: View {
     // MARK: - Card B: Daily Nutrition Dashboard + Grounded Action Hierarchy
 
     private var dailyNutritionCard: some View {
-        let goal = max(500, Double(config.dailyCalorieGoal))
-        let progress = min(1.0, totalCalories / goal)
-        let remaining = Int((goal - totalCalories).rounded())
-        let isOver = totalCalories > goal
+        let baseGoal = max(500, Double(config.dailyCalorieGoal))
+        let burn = dayWorkoutBurn
+        let workoutBurnKcal = Int(burn.totalBurnedKcal.rounded())
+        let bonusBurn = config.includeWorkoutCaloriesInBudget ? burn.totalBurnedKcal : 0
+        let effectiveGoal = baseGoal + bonusBurn
+        let progress = min(1.0, totalCalories / effectiveGoal)
+        let remaining = Int((effectiveGoal - totalCalories).rounded())
+        let isOver = totalCalories > effectiveGoal
         let isAIConfigured = config.snapshot.isConfigured
 
         let headlineText: String = {
-            if isOver { return "已超出 \(abs(remaining).formatted()) kcal" }
-            if remaining == 0 { return "已达到热量目标" }
-            return "还可摄入 \(remaining.formatted()) kcal"
+            if isOver {
+                return L10n.pick(
+                    zhHans: "已超出 \(abs(remaining).formatted()) kcal",
+                    zhHant: "已超出 \(abs(remaining).formatted()) kcal",
+                    en: "Over by \(abs(remaining).formatted()) kcal",
+                    ja: "\(abs(remaining).formatted()) kcal 超過"
+                )
+            }
+            if remaining == 0 { return L10n.t("已达到热量目标") }
+            return L10n.pick(
+                zhHans: "还可摄入 \(remaining.formatted()) kcal",
+                zhHant: "還可攝取 \(remaining.formatted()) kcal",
+                en: "\(remaining.formatted()) kcal left",
+                ja: "あと \(remaining.formatted()) kcal"
+            )
+        }()
+
+        let goalSubtitleText: String = {
+            if workoutBurnKcal > 0 && config.includeWorkoutCaloriesInBudget {
+                return L10n.pick(
+                    zhHans: "基础 \(config.dailyCalorieGoal.formatted()) + 运动 \(workoutBurnKcal.formatted()) · 蛋白 \(config.dailyProteinGoal)g",
+                    zhHant: "基礎 \(config.dailyCalorieGoal.formatted()) + 運動 \(workoutBurnKcal.formatted()) · 蛋白 \(config.dailyProteinGoal)g",
+                    en: "Base \(config.dailyCalorieGoal.formatted()) + Active \(workoutBurnKcal.formatted()) · \(config.dailyProteinGoal)g P",
+                    ja: "基準 \(config.dailyCalorieGoal.formatted()) + 運動 \(workoutBurnKcal.formatted()) · P \(config.dailyProteinGoal)g"
+                )
+            }
+            return L10n.pick(
+                zhHans: "目标 \(config.dailyCalorieGoal.formatted()) kcal · 蛋白 \(config.dailyProteinGoal)g",
+                zhHant: "目標 \(config.dailyCalorieGoal.formatted()) kcal · 蛋白 \(config.dailyProteinGoal)g",
+                en: "Goal \(config.dailyCalorieGoal.formatted()) kcal · \(config.dailyProteinGoal)g protein",
+                ja: "目標 \(config.dailyCalorieGoal.formatted()) kcal · P \(config.dailyProteinGoal)g"
+            )
         }()
 
         return NornirCard {
@@ -401,10 +455,12 @@ struct MealsView: View {
                                     .foregroundStyle(isOver ? Color.red : Color.primary)
                                     .monospacedDigit()
                                 HStack(spacing: 4) {
-                                    Text("目标 \(config.dailyCalorieGoal.formatted()) kcal · 蛋白 \(config.dailyProteinGoal)g")
+                                    Text(goalSubtitleText)
                                         .font(.caption)
                                         .foregroundStyle(NornirTheme.secondaryLabel)
                                         .monospacedDigit()
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.85)
                                     Image(systemName: "chevron.right")
                                         .font(.system(size: 9, weight: .semibold))
                                         .foregroundStyle(NornirTheme.secondaryLabel)
@@ -422,6 +478,51 @@ struct MealsView: View {
                             macroColumn(title: "脂肪", value: totalFat, goal: 65, color: NornirTheme.fatColor)
                         }
                     }
+                }
+
+                if workoutBurnKcal > 0 {
+                    let netKcal = Int((totalCalories - burn.totalBurnedKcal).rounded())
+                    Button {
+                        hapticSoftCount += 1
+                        onOpenTrain()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "flame.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(NornirTheme.trainAccent)
+                            Text(L10n.pick(
+                                zhHans: "运动消耗 \(workoutBurnKcal.formatted()) kcal",
+                                zhHant: "運動消耗 \(workoutBurnKcal.formatted()) kcal",
+                                en: "Workout Burn \(workoutBurnKcal.formatted()) kcal",
+                                ja: "運動消費 \(workoutBurnKcal.formatted()) kcal"
+                            ))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Spacer(minLength: 4)
+                            Text(L10n.pick(
+                                zhHans: "净摄入 \(netKcal.formatted()) kcal",
+                                zhHant: "淨攝取 \(netKcal.formatted()) kcal",
+                                en: "Net \(netKcal.formatted()) kcal",
+                                ja: "純摂取 \(netKcal.formatted()) kcal"
+                            ))
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(NornirTheme.trainAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("查看当日训练记录，运动消耗 \(workoutBurnKcal) 千卡")
                 }
 
                 // Single grounded primary CTA + clean secondary links when AI is configured
@@ -718,10 +819,11 @@ struct MealsView: View {
     }
 
     private func startAsyncMealAnalysis(image: UIImage) {
-        guard let compressed = AIVisionService.compressPhoto(image) else {
+        guard let storagePhoto = AIVisionService.compressPhoto(image) else {
             errorMessage = "图片处理失败，请重新拍摄。"
             return
         }
+        let visionUploadPhoto = AIVisionService.compressPhotoForVision(image) ?? storagePhoto
 
         let mealDate = combineDateWithCurrentTime(selectedDate)
         let pendingMeal = MealRecord(
@@ -729,8 +831,8 @@ struct MealsView: View {
             mealType: .suggested(for: mealDate),
             title: "正在识别餐食…",
             status: .pending,
-            aiSummary: "正在由 \(config.provider.title) 分析菜品与份量",
-            photoData: compressed
+            aiSummary: "正在由 \(config.provider.title) 结合本地识字精准估算热量",
+            photoData: storagePhoto
         )
         modelContext.insert(pendingMeal)
         try? modelContext.save()
@@ -740,8 +842,10 @@ struct MealsView: View {
 
         Task {
             do {
+                let ocrText = await AIVisionService.extractMealOCRText(from: image)
                 let result = try await AIVisionService.analyzeMealPhoto(
-                    imageData: compressed,
+                    imageData: visionUploadPhoto,
+                    ocrText: ocrText,
                     config: snapshot
                 )
                 await MainActor.run {

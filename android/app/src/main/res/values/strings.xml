@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Nornir</string>
-    <string name="notification_listener_label">Nornir 支付通知自动记账</string>
-    <string name="qs_tile_label">截屏记账</string>
-    <string name="shortcut_train_short">记一组</string>
-    <string name="shortcut_train_long">记录健身器械训练</string>
-    <string name="shortcut_meal_short">拍餐算卡</string>
-    <string name="shortcut_meal_long">拍照估算餐食热量</string>
-    <string name="shortcut_spend_short">记一笔</string>
-    <string name="shortcut_spend_long">快速记账或粘贴短信</string>
-    <string name="widget_nornir_label">小诺伦 · 训练与饭点</string>
-    <string name="widget_nornir_description">按你的日常餐点时间提醒记餐；非饭点展示今日训练进度、一键加组与延长休息，或记录累计锻炼天数。</string>
-    <string name="widget_mascot_cd">小诺伦</string>
+    <string name="notification_listener_label">Nornir Bank SMS Auto Bookkeeping</string>
+    <string name="qs_tile_label">Scan Receipt</string>
+    <string name="shortcut_train_short">Log Set</string>
+    <string name="shortcut_train_long">Log gym workout</string>
+    <string name="shortcut_meal_short">Snap Meal</string>
+    <string name="shortcut_meal_long">Snap meal calories</string>
+    <string name="shortcut_spend_short">Add Spend</string>
+    <string name="shortcut_spend_long">Quick log expense</string>
+    <string name="widget_nornir_label">Little Norn · Train &amp; Meals</string>
+    <string name="widget_nornir_description">Smart mealtime nudges, live workout progress, quick set &amp; rest controls, and active training streak.</string>
+    <string name="widget_mascot_cd">Little Norn</string>
 </resources>

@@ -14,6 +14,9 @@ import com.nornir.app.NornirTab
 import com.nornir.app.data.local.AIConsentPurpose
 import com.nornir.app.data.local.AIProviderPreset
 import com.nornir.app.data.local.BodySex
+import com.nornir.app.domain.AppCurrency
+import com.nornir.app.domain.AppLanguage
+import com.nornir.app.domain.L10n
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,15 +35,25 @@ import java.util.Locale
 private val Context.nornirDataStore: DataStore<Preferences> by preferencesDataStore(name = "nornir_settings")
 
 enum class LaunchTabPreference(
-    val rawValue: String,
-    val title: String,
-    val summaryLabel: String
+    val rawValue: String
 ) {
-    FIRST("first", "跟随底部首位", "跟随首位"),
-    LAST("last", "记住上次选择", "记住上次"),
-    TRAIN("train", "训练", "训练"),
-    MEALS("meals", "饮食", "饮食"),
-    SPEND("spend", "账单", "账单");
+    FIRST("first"),
+    LAST("last"),
+    TRAIN("train"),
+    MEALS("meals"),
+    SPEND("spend");
+
+    val title: String
+        get() = when (this) {
+            FIRST -> L10n.t("跟随底部首位")
+            LAST -> L10n.t("记住上次选择")
+            TRAIN -> L10n.t("训练")
+            MEALS -> L10n.t("饮食")
+            SPEND -> L10n.t("账单")
+        }
+
+    val summaryLabel: String
+        get() = title
 
     fun resolveInitialTab(tabOrder: List<NornirTab>, lastSelectedTab: NornirTab?): NornirTab {
         val normalized = NornirTab.normalizeOrder(tabOrder)
@@ -62,6 +75,7 @@ enum class LaunchTabPreference(
 enum class SettingsDestination {
     AI_CONFIG,
     AI_PERMISSIONS,
+    LANGUAGE,
     NAVIGATION,
     TRAIN_PREFS,
     MEALS_GOAL,
@@ -129,6 +143,7 @@ data class NornirConfig(
     val assistantScope: AIAssistantDataScope = AIAssistantDataScope(),
     val dailyCalorieGoal: Int = 2100,
     val dailyProteinGoal: Int = 130,
+    val includeWorkoutCaloriesInBudget: Boolean = false,
     val monthlyBudget: Double = 5000.0,
     val syncCalendar: Boolean = false,
     val syncHealthConnect: Boolean = false,
@@ -141,8 +156,12 @@ data class NornirConfig(
     val autoNotificationBookkeeping: Boolean = false,
     val hasAcceptedNotificationDisclosure: Boolean = false,
     val monitoredPackages: Set<String> = ConfigStore.DEFAULT_MONITORED_PACKAGES,
-    val navigationPrefs: NavigationPreferences = NavigationPreferences()
+    val navigationPrefs: NavigationPreferences = NavigationPreferences(),
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    val appCurrency: AppCurrency = AppCurrency.AUTO
 ) {
+    val resolvedLanguage: AppLanguage get() = appLanguage.resolved()
+    val currencySymbol: String get() = appCurrency.resolvedSymbol(resolvedLanguage)
     val aiSnapshot: AIConfigurationSnapshot
         get() = AIConfigurationSnapshot(
             provider = provider,
@@ -187,6 +206,10 @@ class ConfigStore(context: Context) {
             prefs[scopedKey] ?: (legacyPhotoConsent && (purpose == AIConsentPurpose.MEAL_PHOTO || purpose == AIConsentPurpose.BODY_FAT_PHOTO))
         }.toSet()
 
+        val lang = AppLanguage.fromRaw(prefs[KEY_APP_LANGUAGE])
+        val curr = AppCurrency.fromRaw(prefs[KEY_APP_CURRENCY])
+        L10n.update(language = lang, currency = curr)
+
         return NornirConfig(
             provider = preset,
             baseUrl = baseUrl,
@@ -203,6 +226,7 @@ class ConfigStore(context: Context) {
             ),
             dailyCalorieGoal = (prefs[KEY_DAILY_CALORIES] ?: 2100).coerceIn(500, 10000),
             dailyProteinGoal = (prefs[KEY_DAILY_PROTEIN] ?: 130).coerceIn(20, 500),
+            includeWorkoutCaloriesInBudget = prefs[KEY_INCLUDE_WORKOUT_CALORIES] ?: false,
             monthlyBudget = (prefs[KEY_MONTHLY_BUDGET] ?: 5000.0).coerceAtLeast(100.0),
             syncCalendar = prefs[KEY_SYNC_CALENDAR] ?: false,
             syncHealthConnect = prefs[KEY_SYNC_HEALTH_CONNECT] ?: false,
@@ -214,8 +238,10 @@ class ConfigStore(context: Context) {
             bodyWeightUnit = prefs[KEY_BODY_WEIGHT_UNIT] ?: "kg",
             autoNotificationBookkeeping = prefs[KEY_AUTO_NOTIFICATION] ?: false,
             hasAcceptedNotificationDisclosure = prefs[KEY_NOTIFICATION_DISCLOSURE] ?: false,
-            monitoredPackages = prefs[KEY_MONITORED_PACKAGES] ?: DEFAULT_MONITORED_PACKAGES,
-            navigationPrefs = buildNavigationPrefs(prefs)
+            monitoredPackages = (prefs[KEY_MONITORED_PACKAGES] ?: DEFAULT_MONITORED_PACKAGES) - BLOCKED_CHAT_PACKAGES,
+            navigationPrefs = buildNavigationPrefs(prefs),
+            appLanguage = lang,
+            appCurrency = curr
         )
     }
 
@@ -319,6 +345,10 @@ class ConfigStore(context: Context) {
         dataStore.edit { it[KEY_DAILY_PROTEIN] = goal.coerceIn(40, 300) }
     }
 
+    suspend fun setIncludeWorkoutCaloriesInBudget(enabled: Boolean) {
+        dataStore.edit { it[KEY_INCLUDE_WORKOUT_CALORIES] = enabled }
+    }
+
     suspend fun setMonthlyBudget(budget: Double) {
         dataStore.edit { it[KEY_MONTHLY_BUDGET] = budget.coerceAtLeast(100.0) }
     }
@@ -366,6 +396,19 @@ class ConfigStore(context: Context) {
     suspend fun setTabOrder(tabs: List<NornirTab>) {
         val serialized = NornirTab.serializeOrder(tabs)
         dataStore.edit { it[KEY_NAV_ORDER] = serialized }
+    }
+
+    suspend fun setAppLanguage(language: AppLanguage, context: Context? = null) {
+        L10n.update(language = language)
+        dataStore.edit { it[KEY_APP_LANGUAGE] = language.rawValue }
+        if (context != null) {
+            L10n.applySystemPerAppLocale(context, language)
+        }
+    }
+
+    suspend fun setAppCurrency(currency: AppCurrency) {
+        L10n.update(currency = currency)
+        dataStore.edit { it[KEY_APP_CURRENCY] = currency.rawValue }
     }
 
     suspend fun resetTabOrder() {
@@ -424,6 +467,7 @@ class ConfigStore(context: Context) {
         private val KEY_SCOPE_SPEND = booleanPreferencesKey("nornir.ai.scope.spend")
         private val KEY_DAILY_CALORIES = intPreferencesKey("nornir.goal.dailyCalories")
         private val KEY_DAILY_PROTEIN = intPreferencesKey("nornir.goal.dailyProtein")
+        private val KEY_INCLUDE_WORKOUT_CALORIES = booleanPreferencesKey("nornir.goal.includeWorkoutCalories")
         private val KEY_MONTHLY_BUDGET = doublePreferencesKey("nornir.goal.monthlyBudget")
         private val KEY_SYNC_CALENDAR = booleanPreferencesKey("nornir.sync.calendar")
         private val KEY_SYNC_HEALTH_CONNECT = booleanPreferencesKey("nornir.sync.healthConnect")
@@ -442,6 +486,8 @@ class ConfigStore(context: Context) {
         private val KEY_NAV_ORDER = stringPreferencesKey("nornir.nav.order")
         private val KEY_NAV_LAUNCH = stringPreferencesKey("nornir.nav.launch")
         private val KEY_NAV_LAST_TAB = stringPreferencesKey("nornir.nav.lastTab")
+        private val KEY_APP_LANGUAGE = stringPreferencesKey("nornir.app.language")
+        private val KEY_APP_CURRENCY = stringPreferencesKey("nornir.spend.currency")
 
         fun normalizedHost(baseUrl: String): String {
             val trimmed = baseUrl.trim()
@@ -459,22 +505,50 @@ class ConfigStore(context: Context) {
             baseUrl: String
         ) = booleanPreferencesKey("nornir.ai.consent.${purpose.rawValue}.${provider.rawValue}.${normalizedHost(baseUrl)}")
 
-        val MONITORED_APP_CATALOG: List<Pair<String, String>> = listOf(
-            "com.tencent.mm" to "微信（微信支付通知）",
-            "com.eg.android.AlipayGphone" to "支付宝",
-            "com.google.android.apps.walletnfcrel" to "Google 钱包",
-            "com.unionpay" to "云闪付",
-            "com.google.android.apps.messaging" to "Google 信息（银行扣款短信通知）",
-            "com.android.mms" to "系统短信（国产机型短信通知）",
-            "com.samsung.android.messaging" to "三星信息（银行扣款短信通知）",
-            "cmb.pb" to "招商银行",
-            "com.icbc" to "中国工商银行",
-            "com.chinamworld.main" to "中国建设银行",
-            "com.chinamworld.bocmbci" to "中国银行",
-            "com.android.bankabc" to "中国农业银行",
-            "com.bankcomm.Bankcomm" to "交通银行"
+        /** Chat apps are permanently excluded so friend/group messages are never misread as expenses. */
+        val BLOCKED_CHAT_PACKAGES: Set<String> = setOf(
+            "com.tencent.mm",
+            "com.tencent.mobileqq",
+            "com.tencent.wework",
+            "com.alibaba.android.rimet",
+            "com.ss.android.lark",
+            "org.telegram.messenger",
+            "com.whatsapp"
         )
 
-        val DEFAULT_MONITORED_PACKAGES: Set<String> = MONITORED_APP_CATALOG.map { it.first }.toSet()
+        val SMS_APP_PACKAGES: Set<String> = setOf(
+            "com.android.mms",
+            "com.meizu.mms",
+            "com.google.android.apps.messaging",
+            "com.samsung.android.messaging",
+            "com.hihonor.mms",
+            "com.huawei.mms",
+            "com.coloros.mms",
+            "com.oplus.mms",
+            "com.vivo.message",
+            "com.miui.mms"
+        )
+
+        val MONITORED_APP_CATALOG: List<Pair<String, String>> = listOf(
+            "com.android.mms" to "系统短信（魅族 / 小米 / 华为等银行短信）",
+            "com.meizu.mms" to "魅族信息（银行扣款 / 加款短信）",
+            "com.google.android.apps.messaging" to "Google 信息（银行扣款 / 加款短信）",
+            "com.samsung.android.messaging" to "三星信息（银行扣款 / 加款短信）",
+            "com.hihonor.mms" to "荣耀信息（银行扣款 / 加款短信）",
+            "com.huawei.mms" to "华为信息（银行扣款 / 加款短信）",
+            "com.coloros.mms" to "OPPO / 一加信息（银行扣款 / 加款短信）",
+            "com.oplus.mms" to "真我 / Oplus 信息（银行扣款 / 加款短信）",
+            "com.vivo.message" to "vivo / iQOO 信息（银行扣款 / 加款短信）",
+            "com.miui.mms" to "小米信息（银行扣款 / 加款短信）",
+            "cmb.pb" to "招商银行 App（可选）",
+            "com.icbc" to "中国工商银行 App（可选）",
+            "com.chinamworld.main" to "中国建设银行 App（可选）",
+            "com.chinamworld.bocmbci" to "中国银行 App（可选）",
+            "com.android.bankabc" to "中国农业银行 App（可选）",
+            "com.bankcomm.Bankcomm" to "交通银行 App（可选）"
+        )
+
+        /** Default to SMS apps only — zero chat app listening, zero false positives. */
+        val DEFAULT_MONITORED_PACKAGES: Set<String> = SMS_APP_PACKAGES
     }
 }

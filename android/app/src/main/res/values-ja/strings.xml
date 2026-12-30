@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nornir</string>
+    <string name="notification_listener_label">Nornir 銀行SMS自動家計簿</string>
+    <string name="qs_tile_label">スクショ家計簿</string>
+    <string name="shortcut_train_short">トレ記録</string>
+    <string name="shortcut_train_long">ワークアウトを記録</string>
+    <string name="shortcut_meal_short">食事撮影</string>
+    <string name="shortcut_meal_long">写真でカロリー記録</string>
+    <string name="shortcut_spend_short">支出を記録</string>
+    <string name="shortcut_spend_long">支出をすばやく記録</string>
+    <string name="widget_nornir_label">ノノ・トレ＆食事</string>
+    <string name="widget_nornir_description">食事時間のリマインドやトレーニング進捗、セット完了・休憩延長をホーム画面から操作できます。</string>
+    <string name="widget_mascot_cd">ノノ</string>
+</resources>

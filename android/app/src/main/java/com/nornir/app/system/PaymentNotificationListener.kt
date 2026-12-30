@@ -7,17 +7,19 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.nornir.app.NornirApplication
+import com.nornir.app.data.prefs.ConfigStore
 import com.nornir.app.domain.ExpenseParser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /**
- * Google Play compliant zero-manual bookkeeping listener.
- * Processes payment notifications from user-selected apps strictly on-device,
- * ignoring income, refunds, balance increases, and OTP codes.
+ * Google Play compliant zero-manual bank SMS bookkeeping listener.
+ * Processes verified bank debit/credit SMS notifications strictly on-device,
+ * permanently excluding chat apps (e.g. WeChat) and ignoring personal texts, OTPs, repayments, and promos.
  */
 class PaymentNotificationListener : NotificationListenerService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -26,6 +28,7 @@ class PaymentNotificationListener : NotificationListenerService() {
         if (sbn == null) return
         val pkg = sbn.packageName ?: return
         if (pkg == packageName) return
+        if (pkg in ConfigStore.BLOCKED_CHAT_PACKAGES) return
 
         val notification = sbn.notification ?: return
         val flags = notification.flags
@@ -50,11 +53,17 @@ class PaymentNotificationListener : NotificationListenerService() {
 
             val parsed = ExpenseParser.parsePaymentNotification(pkg, title, body) ?: return@launch
             val outcome = ExpenseParser.saveParsedExpense(parsed, app.database.expenseDao())
+            val sign = if (outcome.record.isIncome) "+" else "-"
+            NornirLogStore.info(
+                NornirLogCategory.APP,
+                "银行通知自动记账 pkg=$pkg merchant=${outcome.record.merchant} amount=$sign${String.format(Locale.US, "%.2f", outcome.record.amount)} cat=${outcome.record.categoryRaw} dup=${outcome.isDuplicate}"
+            )
 
             app.autoExpenseNotifier.notifyAutoLoggedExpense(
                 expenseId = outcome.record.id,
                 merchant = outcome.record.merchant,
                 amount = outcome.record.amount,
+                isIncome = outcome.record.isIncome,
                 category = outcome.record.category,
                 isDuplicate = outcome.isDuplicate
             )

@@ -1,8 +1,10 @@
 package com.nornir.app.domain
 
+import com.nornir.app.data.local.BodySex
 import com.nornir.app.data.local.GymEquipmentEntity
 import com.nornir.app.data.local.WeeklyPlanEntryEntity
 import com.nornir.app.data.local.WorkoutPhase
+import com.nornir.app.data.local.WorkoutSessionEntity
 import com.nornir.app.data.local.WorkoutSessionItem
 import com.nornir.app.data.local.WorkoutSessionRow
 import com.nornir.app.data.local.WorkoutSetLogEntity
@@ -11,9 +13,11 @@ import com.nornir.app.data.local.WorkoutTemplateEntity
 import com.nornir.app.data.local.WorkoutTemplateItem
 import com.nornir.app.data.prefs.ConfigStore
 import java.time.LocalDate
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.round
+import kotlin.math.roundToInt
 
 data class MuscleRegionLoad(
     val categoryKey: String,
@@ -25,11 +29,11 @@ data class MuscleRegionLoad(
 ) {
     val statusLabel: String
         get() = when (setsCount) {
-            0 -> "未练"
-            in 1..3 -> "轻度"
-            in 4..8 -> "适中"
-            in 9..14 -> "充血"
-            else -> "高容量"
+            0 -> L10n.t("未练")
+            in 1..3 -> L10n.t("轻度")
+            in 4..8 -> L10n.t("适中")
+            in 9..14 -> L10n.t("充血")
+            else -> L10n.t("高容量")
         }
 }
 
@@ -423,5 +427,413 @@ object WorkoutPlanResolver {
             }
         }
         return changed
+    }
+}
+
+// MARK: - Equipment-Aware Cardio Parameter Specs & Scientific Calorie Estimator
+
+enum class CardioMetricKind {
+    INCLINE,
+    SPEED,
+    RESISTANCE,
+    DISTANCE,
+    CALORIES
+}
+
+enum class CardioEquipmentProfile {
+    TREADMILL,
+    ELLIPTICAL,
+    STAIRMASTER,
+    ROWING,
+    SPIN_BIKE,
+    OUTDOOR_RUN_WALK,
+    GENERAL_CARDIO
+}
+
+data class CardioFieldSpec(
+    val kind: CardioMetricKind,
+    val shortLabel: String,
+    val fullLabel: String,
+    val unit: String,
+    val placeholder: String,
+    val isDecimal: Boolean
+) {
+    val localizedShortLabel: String get() = L10n.t(shortLabel)
+    val localizedFullLabel: String get() = L10n.t(fullLabel)
+}
+
+data class CardioEquipmentSpec(
+    val profile: CardioEquipmentProfile,
+    val fields: List<CardioFieldSpec>,
+    val collapsedPrompt: String,
+    val resistanceTagPrefix: String
+) {
+    val localizedCollapsedPrompt: String get() = L10n.t(collapsedPrompt)
+    companion object {
+        fun resolve(equipmentKey: String, equipmentName: String): CardioEquipmentSpec {
+            val key = equipmentKey.trim().lowercase(Locale.ROOT)
+            val name = equipmentName.trim().lowercase(Locale.ROOT)
+
+            if (key == "eq-treadmill" || name.contains("跑步机") || name.contains("treadmill") || name.contains("爬坡")) {
+                return CardioEquipmentSpec(
+                    profile = CardioEquipmentProfile.TREADMILL,
+                    fields = listOf(
+                        CardioFieldSpec(CardioMetricKind.INCLINE, "坡度 %", "坡度", "%", "如 12", true),
+                        CardioFieldSpec(CardioMetricKind.SPEED, "速度 km/h", "速度", "km/h", "如 4.5", true),
+                        CardioFieldSpec(CardioMetricKind.DISTANCE, "距离 km", "距离", "km", "如 2.5", true),
+                        CardioFieldSpec(CardioMetricKind.CALORIES, "消耗 kcal", "消耗热量", "kcal", "自动估算", false)
+                    ),
+                    collapsedPrompt = "补充坡度、速度、距离或消耗",
+                    resistanceTagPrefix = ""
+                )
+            }
+
+            if (key == "eq-elliptical" || name.contains("椭圆") || name.contains("elliptical")) {
+                return CardioEquipmentSpec(
+                    profile = CardioEquipmentProfile.ELLIPTICAL,
+                    fields = listOf(
+                        CardioFieldSpec(CardioMetricKind.RESISTANCE, "阻尼 档", "阻尼", "档", "如 8", false),
+                        CardioFieldSpec(CardioMetricKind.DISTANCE, "距离 km", "距离", "km", "如 3.0", true),
+                        CardioFieldSpec(CardioMetricKind.CALORIES, "消耗 kcal", "消耗热量", "kcal", "自动估算", false)
+                    ),
+                    collapsedPrompt = "补充阻尼、距离或消耗",
+                    resistanceTagPrefix = "阻尼 "
+                )
+            }
+
+            if (key == "eq-stairmaster" || name.contains("爬楼") || name.contains("楼梯") || name.contains("登山") || name.contains("stair") || name.contains("stepper")) {
+                return CardioEquipmentSpec(
+                    profile = CardioEquipmentProfile.STAIRMASTER,
+                    fields = listOf(
+                        CardioFieldSpec(CardioMetricKind.RESISTANCE, "速度档", "速度档", "档", "如 8", false),
+                        CardioFieldSpec(CardioMetricKind.CALORIES, "消耗 kcal", "消耗热量", "kcal", "自动估算", false)
+                    ),
+                    collapsedPrompt = "补充速度档或消耗",
+                    resistanceTagPrefix = ""
+                )
+            }
+
+            if (key == "eq-rowing-erg" || name.contains("划船") || name.contains("rowing") || name.contains("concept2")) {
+                return CardioEquipmentSpec(
+                    profile = CardioEquipmentProfile.ROWING,
+                    fields = listOf(
+                        CardioFieldSpec(CardioMetricKind.RESISTANCE, "阻尼 档", "阻尼", "档", "如 6", false),
+                        CardioFieldSpec(CardioMetricKind.DISTANCE, "距离 km", "距离", "km", "如 3.0", true),
+                        CardioFieldSpec(CardioMetricKind.CALORIES, "消耗 kcal", "消耗热量", "kcal", "自动估算", false)
+                    ),
+                    collapsedPrompt = "补充阻尼、距离或消耗",
+                    resistanceTagPrefix = "阻尼 "
+                )
+            }
+
+            if (key == "eq-spin-bike" || name.contains("单车") || name.contains("健身车") || name.contains("功率车") || name.contains("bike") || name.contains("cycle")) {
+                return CardioEquipmentSpec(
+                    profile = CardioEquipmentProfile.SPIN_BIKE,
+                    fields = listOf(
+                        CardioFieldSpec(CardioMetricKind.RESISTANCE, "阻力 档", "阻力", "档", "如 8", false),
+                        CardioFieldSpec(CardioMetricKind.SPEED, "速度 km/h", "速度", "km/h", "如 20", true),
+                        CardioFieldSpec(CardioMetricKind.DISTANCE, "距离 km", "距离", "km", "如 10", true),
+                        CardioFieldSpec(CardioMetricKind.CALORIES, "消耗 kcal", "消耗热量", "kcal", "自动估算", false)
+                    ),
+                    collapsedPrompt = "补充阻力、速度、距离或消耗",
+                    resistanceTagPrefix = "阻力 "
+                )
+            }
+
+            if (name.contains("户外跑") || name.contains("慢跑") || name.contains("快走") || name.contains("散步") || name.contains("徒步") || name.contains("run") || name.contains("walk")) {
+                return CardioEquipmentSpec(
+                    profile = CardioEquipmentProfile.OUTDOOR_RUN_WALK,
+                    fields = listOf(
+                        CardioFieldSpec(CardioMetricKind.SPEED, "速度 km/h", "速度", "km/h", "如 8.0", true),
+                        CardioFieldSpec(CardioMetricKind.DISTANCE, "距离 km", "距离", "km", "如 5.0", true),
+                        CardioFieldSpec(CardioMetricKind.CALORIES, "消耗 kcal", "消耗热量", "kcal", "自动估算", false)
+                    ),
+                    collapsedPrompt = "补充速度、距离或消耗",
+                    resistanceTagPrefix = ""
+                )
+            }
+
+            return CardioEquipmentSpec(
+                profile = CardioEquipmentProfile.GENERAL_CARDIO,
+                fields = listOf(
+                    CardioFieldSpec(CardioMetricKind.RESISTANCE, "强度 档", "强度", "档", "如 6", false),
+                    CardioFieldSpec(CardioMetricKind.DISTANCE, "距离 km", "距离", "km", "如 2.0", true),
+                    CardioFieldSpec(CardioMetricKind.CALORIES, "消耗 kcal", "消耗热量", "kcal", "自动估算", false)
+                ),
+                collapsedPrompt = "补充强度、距离或消耗",
+                resistanceTagPrefix = ""
+            )
+        }
+    }
+}
+
+data class DailyWorkoutBurnSummary(
+    val totalBurnedKcal: Double = 0.0,
+    val cardioKcal: Double = 0.0,
+    val strengthKcal: Double = 0.0,
+    val otherTimedKcal: Double = 0.0,
+    val hasWorkout: Boolean = false
+) {
+    companion object {
+        val EMPTY = DailyWorkoutBurnSummary()
+    }
+}
+
+/**
+ * 1:1 Kotlin port of iOS WorkoutCalorieEstimator (ACSM metabolic equations + Compendium METs).
+ */
+object WorkoutCalorieEstimator {
+    fun effectiveBodyWeightKg(latestRecordedKg: Double?, sex: BodySex): Double {
+        if (latestRecordedKg != null && latestRecordedKg in 30.0..250.0) {
+            return latestRecordedKg
+        }
+        return if (sex == BodySex.FEMALE) 58.0 else 70.0
+    }
+
+    fun estimateCardioCalories(
+        equipmentKey: String,
+        equipmentName: String,
+        durationMinutes: Double,
+        bodyWeightKg: Double,
+        inclinePercent: Double = 0.0,
+        speedKmh: Double = 0.0,
+        resistanceLevel: Int = 0,
+        distanceKm: Double = 0.0
+    ): Double {
+        if (durationMinutes <= 0.0) return 0.0
+        val weight = if (bodyWeightKg in 25.0..250.0) bodyWeightKg else 68.0
+        val spec = CardioEquipmentSpec.resolve(equipmentKey, equipmentName)
+        val lowerName = equipmentName.lowercase(Locale.ROOT)
+
+        val met = when (spec.profile) {
+            CardioEquipmentProfile.TREADMILL -> {
+                val effSpeed = if (speedKmh > 0.0) speedKmh else if (distanceKm > 0.0) distanceKm / (durationMinutes / 60.0) else 0.0
+                if (effSpeed > 0.0) {
+                    acsmTreadmillMET(effSpeed, inclinePercent)
+                } else {
+                    (6.0 + inclinePercent.coerceIn(0.0, 18.0) * 0.22).coerceIn(3.5, 12.0)
+                }
+            }
+            CardioEquipmentProfile.ELLIPTICAL -> {
+                if (resistanceLevel > 0) (4.2 + resistanceLevel * 0.28).coerceIn(4.5, 9.5) else 5.5
+            }
+            CardioEquipmentProfile.STAIRMASTER -> {
+                if (resistanceLevel > 0) (5.5 + resistanceLevel * 0.42).coerceIn(6.0, 12.5) else 8.0
+            }
+            CardioEquipmentProfile.ROWING -> {
+                if (resistanceLevel > 0) (5.5 + resistanceLevel * 0.45).coerceIn(6.0, 10.5) else 7.0
+            }
+            CardioEquipmentProfile.SPIN_BIKE -> {
+                when {
+                    resistanceLevel > 0 -> (4.8 + resistanceLevel * 0.32).coerceIn(5.0, 10.5)
+                    speedKmh > 0.0 -> (3.5 + speedKmh * 0.22).coerceIn(4.5, 10.5)
+                    else -> 6.8
+                }
+            }
+            CardioEquipmentProfile.OUTDOOR_RUN_WALK -> {
+                val effSpeed = if (speedKmh > 0.0) speedKmh else if (distanceKm > 0.0) distanceKm / (durationMinutes / 60.0) else 0.0
+                when {
+                    effSpeed > 0.0 -> acsmTreadmillMET(effSpeed, 0.0)
+                    lowerName.contains("走") || lowerName.contains("步") || lowerName.contains("walk") -> 4.0
+                    else -> 8.5
+                }
+            }
+            CardioEquipmentProfile.GENERAL_CARDIO -> {
+                when {
+                    lowerName.contains("跳绳") || lowerName.contains("jump") ->
+                        if (resistanceLevel > 0) (8.5 + resistanceLevel * 0.3).coerceIn(8.5, 12.5) else 10.0
+                    lowerName.contains("游泳") || lowerName.contains("swim") -> 7.0
+                    resistanceLevel > 0 -> (4.5 + resistanceLevel * 0.35).coerceIn(4.5, 11.0)
+                    else -> 6.5
+                }
+            }
+        }
+
+        return (met * weight * (durationMinutes / 60.0)).roundToInt().toDouble()
+    }
+
+    fun estimateTimedPhaseCalories(
+        phase: WorkoutPhase,
+        equipmentKey: String,
+        equipmentName: String,
+        durationMinutes: Double,
+        bodyWeightKg: Double,
+        inclinePercent: Double = 0.0,
+        speedKmh: Double = 0.0,
+        resistanceLevel: Int = 0,
+        distanceKm: Double = 0.0
+    ): Double {
+        if (durationMinutes <= 0.0) return 0.0
+        val weight = if (bodyWeightKg in 25.0..250.0) bodyWeightKg else 68.0
+        return when (phase) {
+            WorkoutPhase.CARDIO -> estimateCardioCalories(
+                equipmentKey = equipmentKey,
+                equipmentName = equipmentName,
+                durationMinutes = durationMinutes,
+                bodyWeightKg = weight,
+                inclinePercent = inclinePercent,
+                speedKmh = speedKmh,
+                resistanceLevel = resistanceLevel,
+                distanceKm = distanceKm
+            )
+            WorkoutPhase.WARMUP -> (3.5 * weight * (durationMinutes / 60.0)).roundToInt().toDouble()
+            WorkoutPhase.STRETCH -> (2.3 * weight * (durationMinutes / 60.0)).roundToInt().toDouble()
+            WorkoutPhase.STRENGTH -> (4.5 * weight * (durationMinutes / 60.0)).roundToInt().toDouble()
+        }
+    }
+
+    fun strengthMET(categoryKey: String, equipmentName: String): Double {
+        val lower = equipmentName.lowercase(Locale.ROOT)
+        if (categoryKey == "cat-legs"
+            || lower.contains("深蹲") || lower.contains("硬拉") || lower.contains("腿举")
+            || lower.contains("臀推") || lower.contains("弓步") || lower.contains("哈克")
+            || lower.contains("squat") || lower.contains("deadlift") || lower.contains("leg press")
+        ) {
+            return 6.0
+        }
+        if (categoryKey == "cat-chest" || categoryKey == "cat-back"
+            || lower.contains("卧推") || lower.contains("划船") || lower.contains("引体")
+            || lower.contains("下拉") || lower.contains("bench") || lower.contains("row") || lower.contains("pull")
+        ) {
+            return 5.2
+        }
+        return 4.2
+    }
+
+    fun estimateStrengthSetCalories(
+        categoryKey: String,
+        equipmentName: String,
+        weight: Double,
+        unit: String,
+        reps: Int,
+        bodyWeightKg: Double
+    ): Double {
+        val bw = if (bodyWeightKg in 25.0..250.0) bodyWeightKg else 68.0
+        val baseMET = strengthMET(categoryKey, equipmentName)
+        val weightKg = when (unit.lowercase(Locale.US)) {
+            "kg" -> weight.coerceAtLeast(0.0)
+            "lb" -> weight.coerceAtLeast(0.0) * 0.45359237
+            else -> 0.0
+        }
+        val loadFactor = if (weightKg > 0.0) {
+            0.90 + 0.16 * min(weightKg / bw, 2.0)
+        } else {
+            0.95
+        }
+        val effectiveMET = (baseMET * loadFactor).coerceIn(3.5, 7.5)
+        val setMinutes = (1.25 + reps.coerceAtLeast(1) * 0.045).coerceIn(1.4, 2.6)
+        return effectiveMET * bw * (setMinutes / 60.0)
+    }
+
+    fun dailyBurnSummary(
+        logs: List<WorkoutSetLogEntity>,
+        sessions: List<WorkoutSessionEntity>,
+        bodyWeightKg: Double
+    ): DailyWorkoutBurnSummary {
+        if (logs.isEmpty()) return DailyWorkoutBurnSummary.EMPTY
+        val weight = if (bodyWeightKg in 25.0..250.0) bodyWeightKg else 68.0
+        val sessionById = sessions.associateBy { it.id }
+
+        var cardioKcal = 0.0
+        var otherTimedKcal = 0.0
+        var strengthKcal = 0.0
+
+        val strengthGroups = mutableMapOf<String?, MutableList<WorkoutSetLogEntity>>()
+        val timedMinutesBySession = mutableMapOf<String, Double>()
+
+        for (log in logs) {
+            when (log.phase) {
+                WorkoutPhase.CARDIO -> {
+                    val kcal = if (log.caloriesBurned > 0.0) {
+                        log.caloriesBurned
+                    } else {
+                        estimateCardioCalories(
+                            equipmentKey = log.equipmentKey,
+                            equipmentName = log.equipmentNameSnapshot,
+                            durationMinutes = log.durationMinutes,
+                            bodyWeightKg = weight,
+                            inclinePercent = log.inclinePercent,
+                            speedKmh = log.speedKmh,
+                            resistanceLevel = log.resistanceLevel,
+                            distanceKm = log.distanceKm
+                        )
+                    }
+                    cardioKcal += kcal
+                    log.sessionId?.let { sid ->
+                        timedMinutesBySession[sid] = (timedMinutesBySession[sid] ?: 0.0) + log.durationMinutes
+                    }
+                }
+                WorkoutPhase.WARMUP, WorkoutPhase.STRETCH -> {
+                    val kcal = if (log.caloriesBurned > 0.0) {
+                        log.caloriesBurned
+                    } else {
+                        estimateTimedPhaseCalories(
+                            phase = log.phase,
+                            equipmentKey = log.equipmentKey,
+                            equipmentName = log.equipmentNameSnapshot,
+                            durationMinutes = log.durationMinutes,
+                            bodyWeightKg = weight
+                        )
+                    }
+                    otherTimedKcal += kcal
+                    log.sessionId?.let { sid ->
+                        timedMinutesBySession[sid] = (timedMinutesBySession[sid] ?: 0.0) + log.durationMinutes
+                    }
+                }
+                WorkoutPhase.STRENGTH -> {
+                    if (log.caloriesBurned > 0.0) {
+                        strengthKcal += log.caloriesBurned
+                    } else {
+                        strengthGroups.getOrPut(log.sessionId) { mutableListOf() }.add(log)
+                    }
+                }
+            }
+        }
+
+        for ((sid, groupLogs) in strengthGroups) {
+            if (groupLogs.isEmpty()) continue
+            val rawSetKcal = groupLogs.sumOf { log ->
+                estimateStrengthSetCalories(
+                    categoryKey = log.categoryKeySnapshot,
+                    equipmentName = log.equipmentNameSnapshot,
+                    weight = log.weight,
+                    unit = log.unit,
+                    reps = log.reps,
+                    bodyWeightKg = weight
+                )
+            }
+            val setCount = groupLogs.size.toDouble()
+            val baselineMinutes = setCount * 1.8
+            val sess = sid?.let { sessionById[it] }
+            if (sess != null && sess.durationSeconds >= 60) {
+                val rawRem = (sess.durationSeconds / 60.0) - (timedMinutesBySession[sid] ?: 0.0)
+                val clampedMins = rawRem.coerceIn(setCount * 1.2, setCount * 3.0)
+                val durationScale = (clampedMins / max(1.0, baselineMinutes)).coerceIn(0.8, 1.35)
+                strengthKcal += (rawSetKcal * durationScale).roundToInt().toDouble()
+            } else {
+                strengthKcal += rawSetKcal.roundToInt().toDouble()
+            }
+        }
+
+        val total = (cardioKcal + otherTimedKcal + strengthKcal).roundToInt().toDouble()
+        return DailyWorkoutBurnSummary(
+            totalBurnedKcal = total,
+            cardioKcal = cardioKcal.roundToInt().toDouble(),
+            strengthKcal = strengthKcal.roundToInt().toDouble(),
+            otherTimedKcal = otherTimedKcal.roundToInt().toDouble(),
+            hasWorkout = true
+        )
+    }
+
+    private fun acsmTreadmillMET(speedKmh: Double, inclinePercent: Double): Double {
+        val clampedSpeed = speedKmh.coerceIn(1.5, 24.0)
+        val v = clampedSpeed * 1000.0 / 60.0
+        val g = inclinePercent.coerceIn(0.0, 30.0) / 100.0
+        val vo2 = if (clampedSpeed < 6.4) {
+            0.1 * v + 1.8 * v * g + 3.5
+        } else {
+            0.2 * v + 0.9 * v * g + 3.5
+        }
+        return (vo2 / 3.5).coerceIn(2.5, 18.0)
     }
 }

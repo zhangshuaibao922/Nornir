@@ -5,6 +5,7 @@ import android.content.Context
 import com.nornir.app.data.local.EquipmentCatalogSeeder
 import com.nornir.app.data.local.NornirDatabase
 import com.nornir.app.data.prefs.ConfigStore
+import com.nornir.app.domain.L10n
 import com.nornir.app.domain.WorkoutTemplateSeeder
 import com.nornir.app.system.AutoExpenseNotifier
 import com.nornir.app.system.CalendarSyncManager
@@ -31,6 +32,7 @@ class NornirApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        L10n.init(this)
         NornirLogStore.init(this)
         database = NornirDatabase.build(this)
         configStore = ConfigStore(this)

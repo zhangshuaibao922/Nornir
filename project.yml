@@ -5,6 +5,11 @@ options:
     iOS: "26.0"
   xcodeVersion: "27.0"
   developmentLanguage: zh-Hans
+  knownRegions:
+    - zh-Hans
+    - zh-Hant
+    - en
+    - ja
   defaultConfig: Debug
 
 settings:
@@ -15,7 +20,7 @@ settings:
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "1"
+    CURRENT_PROJECT_VERSION: "2"
     TARGETED_DEVICE_FAMILY: "1"
     SUPPORTS_MACCATALYST: NO
     GENERATE_INFOPLIST_FILE: NO
@@ -31,12 +36,18 @@ targets:
           - "**/*.md"
     resources:
       - path: Nornir/Resources/GymEquipmentSeed.json
+      - path: Nornir/Resources/NornirL10n.json
+      - path: Nornir/Resources/zh-Hans.lproj
+      - path: Nornir/Resources/zh-Hant.lproj
+      - path: Nornir/Resources/en.lproj
+      - path: Nornir/Resources/ja.lproj
       - path: Nornir/Resources/PrivacyInfo.xcprivacy
       - path: Nornir/Resources/Shortcuts/NornirBackTapScreenshot.shortcut
       - path: Nornir/Resources/Shortcuts/NornirBankSMSAuto.shortcut
     settings:
       base:
         DEVELOPMENT_TEAM: "CN34N2PKK8"
+        TARGETED_DEVICE_FAMILY: "1"
         PRODUCT_BUNDLE_IDENTIFIER: com.nornir.app
         PRODUCT_NAME: Nornir
         INFOPLIST_FILE: Nornir/Resources/Info.plist
@@ -80,6 +91,7 @@ targets:
     settings:
       base:
         DEVELOPMENT_TEAM: "CN34N2PKK8"
+        TARGETED_DEVICE_FAMILY: "1"
         PRODUCT_BUNDLE_IDENTIFIER: com.nornir.app.widgets
         PRODUCT_NAME: NornirWidgets
         INFOPLIST_FILE: NornirWidgets/Info.plist

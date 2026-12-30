@@ -15,6 +15,7 @@ import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -27,6 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.nornir.app.data.prefs.SettingsDestination
+import com.nornir.app.domain.L10n
+import com.nornir.app.domain.LocalAppCurrencySymbol
+import com.nornir.app.domain.LocalAppLanguage
 import com.nornir.app.ui.assistant.AIAssistantSheet
 import com.nornir.app.ui.meals.MealsScreen
 import com.nornir.app.ui.settings.SettingsSheet
@@ -40,12 +44,15 @@ import java.time.LocalDate
 
 enum class NornirTab(
     val rawValue: String,
-    val title: String,
+    private val titleKey: String,
     val icon: ImageVector
 ) {
     TRAIN("train", "训练", Icons.Rounded.FitnessCenter),
     MEALS("meals", "饮食", Icons.Rounded.Restaurant),
     SPEND("spend", "账单", Icons.Rounded.CreditCard);
+
+    val title: String
+        get() = L10n.t(titleKey)
 
     val accentColor: Color
         get() = when (this) {
@@ -118,6 +125,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val app = remember { NornirApplication.from(this) }
             val scope = rememberCoroutineScope()
+            val config by app.configStore.configFlow.collectAsState()
             val navPrefs by app.configStore.navigationPrefsFlow.collectAsState(initial = null)
 
             // Resolve cold-start launch preference exactly once after real DataStore prefs arrive
@@ -132,7 +140,11 @@ class MainActivity : ComponentActivity() {
             val currentTab = activeTab
             val accent = currentTab?.accentColor ?: NornirColors.TrainAccent
 
-            NornirTheme(accentColor = accent) {
+            CompositionLocalProvider(
+                LocalAppLanguage provides config.resolvedLanguage,
+                LocalAppCurrencySymbol provides config.currencySymbol
+            ) {
+                NornirTheme(accentColor = accent) {
                 if (currentTab == null) {
                     // Brief themed canvas (~2-5ms) until DataStore emits real launch preference; zero tab flash
                     Surface(
@@ -164,6 +176,11 @@ class MainActivity : ComponentActivity() {
                                     onOpenSettings = { openSettings(null) },
                                     onOpenAISettings = { openSettings(SettingsDestination.AI_CONFIG) },
                                     onOpenMealsGoal = { openSettings(SettingsDestination.MEALS_GOAL) },
+                                    onOpenTrain = {
+                                        activeTab = NornirTab.TRAIN
+                                        hasResolvedInitialTab = true
+                                        scope.launch { app.configStore.recordManualTabSelection(NornirTab.TRAIN) }
+                                    },
                                     pendingQuickCamera = pendingQuickMeal,
                                     onConsumeQuickCamera = { pendingQuickMeal = false }
                                 )
@@ -224,6 +241,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
             }
         }
     }

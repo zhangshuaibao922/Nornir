@@ -8,13 +8,13 @@ import UniformTypeIdentifiers
 struct LogTransactionIntent: AppIntent {
     static let title: LocalizedStringResource = "自动记录一笔交易"
     static let description = IntentDescription(
-        "配合「快捷指令 → 自动化 → 交易（Apple Pay）」使用，支持直接传入带货币符号的交易金额（如 ¥19.90），商户为空时自动静默记账不弹窗打断。"
+        "配合「自动化 → 交易」触发使用，支持直接传入带货币符号的交易金额（如 ¥19.90），商户为空时自动静默记账不弹窗打断。"
     )
     static let openAppWhenRun: Bool = false
 
     @Parameter(
         title: "金额",
-        description: "可直接绑定 Apple Pay 的「交易 → 金额」（支持 ¥19.90 / CN¥19.90 / 19.9 等格式）"
+        description: "可直接绑定刷卡「交易 → 金额」（支持 ¥19.90 / CN¥19.90 / 19.9 等格式）"
     )
     var amount: String
 
@@ -24,7 +24,7 @@ struct LogTransactionIntent: AppIntent {
     @Parameter(title: "卡片或凭证", default: "")
     var cardName: String?
 
-    @Parameter(title: "支付来源", default: "Apple Pay")
+    @Parameter(title: "支付来源", default: "刷卡支付")
     var sourceLabel: String
 
     @Parameter(title: "备注", default: "")
@@ -157,39 +157,43 @@ struct ParsePaymentScreenshotIntent: AppIntent {
         }
 
         let ocrText = (try? await ExpenseParserService.recognizeText(from: imageData)) ?? ""
-        guard !ocrText.isEmpty,
-              let parsed = await ExpenseParserService.parseIntelligently(
-                  rawText: ocrText,
-                  hintSource: nil,
-                  allowRemoteAIFallback: true
-              ) else {
+        guard let parsed = await ExpenseParserService.parsePaymentScreenshot(
+            imageData: imageData,
+            ocrText: ocrText,
+            allowRemoteAI: true
+        ) else {
             return .result(dialog: "未在截屏中识别到支付金额，请确认页面显示完整金额。")
         }
 
         let context = NornirModelContainer.shared.mainContext
         let (record, isDup) = ExpenseParserService.saveParsedExpense(parsed, in: context)
+        NornirLogStore.shared.info(
+            .shortcut,
+            "截屏自动记账完成 merchant=\(record.merchant) amount=\(record.isIncome ? "+" : "-")\(String(format: "%.2f", record.amount)) source=\(record.source.rawValue) category=\(record.category.rawValue) dup=\(isDup)"
+        )
 
         await NotificationService.shared.notifyAutoLoggedExpense(
             id: record.id,
             merchant: record.merchant,
             amount: record.amount,
+            isIncome: record.isIncome,
             category: record.category,
             isDuplicate: isDup
         )
 
         if isDup {
-            return .result(dialog: "检测到重复账单，已跳过：\(record.merchant) ¥\(String(format: "%.2f", record.amount))")
+            return .result(dialog: "检测到重复账单，已跳过：\(record.merchant) \(record.isIncome ? "+" : "-")¥\(String(format: "%.2f", record.amount))")
         }
-        return .result(dialog: "已自动记账：\(record.merchant) ¥\(String(format: "%.2f", record.amount))（\(record.category.title)）")
+        return .result(dialog: "已自动记账：\(record.merchant) \(record.isIncome ? "+" : "-")¥\(String(format: "%.2f", record.amount))（\(record.category.title)）")
     }
 }
 
 // MARK: - 3. Bank / Credit Card SMS Automation Intent
 
 struct ParseBankSMSIntent: AppIntent {
-    static let title: LocalizedStringResource = "解析扣款短信记账"
+    static let title: LocalizedStringResource = "解析银行动账短信记账"
     static let description = IntentDescription(
-        "配合「快捷指令 → 自动化 → 信息」使用：只识别银行扣款/支出短信自动记账，自动忽略入账、余额增加、退款与验证码短信。"
+        "配合「快捷指令 → 自动化 → 信息」使用：严格校验银行身份与卡号结构，精准识别银行扣款（支出 -）与加款/入账/退款（收入 +），自动过滤私人短信、验证码、信用卡还款、提额与营销短信。"
     )
     static let openAppWhenRun: Bool = false
 
@@ -197,34 +201,37 @@ struct ParseBankSMSIntent: AppIntent {
     var messageText: String
 
     static var parameterSummary: some ParameterSummary {
-        Summary("解析扣款短信 \(\.$messageText) 自动记账")
+        Summary("解析银行短信 \(\.$messageText) 自动记账")
     }
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        guard let parsed = await ExpenseParserService.parseBankDebitSMS(
-            messageText,
-            allowRemoteAIFallback: true
-        ) else {
-            // Silently ignore non-debit SMS (income, balance increase, refund, OTP) with no notification.
-            return .result(dialog: "非扣款短信，已自动忽略。")
+        guard let parsed = ExpenseParserService.parseBankTransactionSMS(messageText) else {
+            // Silently ignore non-bank/non-transaction SMS (personal texts, OTPs, repayments, limit changes, promos).
+            return .result(dialog: "非银行动账短信，已严格过滤忽略。")
         }
 
         let context = NornirModelContainer.shared.mainContext
         let (record, isDup) = ExpenseParserService.saveParsedExpense(parsed, in: context)
+        let sign = record.isIncome ? "+" : "-"
+        NornirLogStore.shared.info(
+            .shortcut,
+            "银行短信记账完成 merchant=\(record.merchant) amount=\(sign)\(String(format: "%.2f", record.amount)) category=\(record.category.rawValue) dup=\(isDup)"
+        )
 
         await NotificationService.shared.notifyAutoLoggedExpense(
             id: record.id,
             merchant: record.merchant,
             amount: record.amount,
+            isIncome: record.isIncome,
             category: record.category,
             isDuplicate: isDup
         )
 
         if isDup {
-            return .result(dialog: "相同扣款已记录，自动去重跳过。")
+            return .result(dialog: "相同动账已记录，自动去重跳过。")
         }
-        return .result(dialog: "扣款短信自动记账成功：\(record.merchant) ¥\(String(format: "%.2f", record.amount))")
+        return .result(dialog: "银行短信自动记账成功：\(record.merchant) \(sign)¥\(String(format: "%.2f", record.amount))")
     }
 }
 
@@ -233,7 +240,7 @@ struct ParseBankSMSIntent: AppIntent {
 struct QuickVoiceExpenseIntent: AppIntent {
     static let title: LocalizedStringResource = "一句话记账"
     static let description = IntentDescription(
-        "通过 Siri 或快捷指令用自然语言快速记一笔（例如：瑞幸咖啡 19.9 元）。"
+        "通过语音或快捷自动化用自然语言快速记一笔（例如：瑞幸咖啡 19.9 元）。"
     )
     static let openAppWhenRun: Bool = false
 

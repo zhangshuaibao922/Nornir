@@ -111,6 +111,7 @@ fun WorkoutTaskBuilderSheet(
     prefillTemplateKey: String?,
     prefillItems: List<WorkoutSessionItem>,
     isAdditionalSessionToday: Boolean,
+    hasActiveSessionElsewhere: Boolean = false,
     categories: List<EquipmentCategoryEntity>,
     equipments: List<GymEquipmentEntity>,
     allLogs: List<WorkoutSetLogEntity>,
@@ -229,19 +230,15 @@ fun WorkoutTaskBuilderSheet(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
-                if (!isAdditionalSessionToday) {
-                    TextButton(
-                        enabled = items.isNotEmpty(),
-                        onClick = { persistSession(WorkoutSessionStatus.PLANNED, launchAfter = false) }
-                    ) {
-                        Text(
-                            "存为计划",
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (items.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else NornirColors.TrainAccent
-                        )
-                    }
-                } else {
-                    Spacer(Modifier.width(56.dp))
+                TextButton(
+                    enabled = items.isNotEmpty(),
+                    onClick = { persistSession(WorkoutSessionStatus.PLANNED, launchAfter = false) }
+                ) {
+                    Text(
+                        "存为计划",
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (items.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else NornirColors.TrainAccent
+                    )
                 }
             }
 
@@ -382,9 +379,24 @@ fun WorkoutTaskBuilderSheet(
                     .navigationBarsPadding()
             ) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (hasActiveSessionElsewhere) {
+                    Text(
+                        "当前已有训练正在进行，可先存为待开始计划",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                    )
+                }
                 Button(
                     enabled = items.isNotEmpty(),
-                    onClick = { persistSession(WorkoutSessionStatus.IN_PROGRESS, launchAfter = true) },
+                    onClick = {
+                        if (hasActiveSessionElsewhere) {
+                            persistSession(WorkoutSessionStatus.PLANNED, launchAfter = false)
+                        } else {
+                            persistSession(WorkoutSessionStatus.IN_PROGRESS, launchAfter = true)
+                        }
+                    },
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = NornirColors.TrainFilledAccent,
@@ -397,7 +409,11 @@ fun WorkoutTaskBuilderSheet(
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                         .height(52.dp)
                 ) {
-                    Text("开始执行训练", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (hasActiveSessionElsewhere) "存为待开始计划" else "开始执行训练",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
@@ -689,26 +705,37 @@ fun WeeklyPlanEditorSheet(
         mutableStateOf(
             weekDates.mapIndexed { idx, date ->
                 val dk = DayKeyFormatter.dayKey(date)
-                val plannedSession = allSessions.firstOrNull {
-                    it.dayKey == dk && it.status == WorkoutSessionStatus.PLANNED
-                }
-                val draft = if (plannedSession != null) {
-                    val tplName = plannedSession.templateKey?.let { templatesByKey[it]?.name }
-                    val resolvedTitle = plannedSession.title.trim().ifEmpty { tplName ?: "单日训练" }
-                    val count = plannedSession.decodedItems().size
-                    DayPlanDraft(
-                        title = resolvedTitle,
-                        templateKey = plannedSession.templateKey,
+                val dayPlanned = allSessions
+                    .filter { it.dayKey == dk && it.status == WorkoutSessionStatus.PLANNED }
+                    .sortedBy { it.updatedAt }
+                val draft = when {
+                    dayPlanned.size > 1 -> DayPlanDraft(
+                        title = "${dayPlanned.size} 场独立计划",
+                        templateKey = null,
                         isRestDay = false,
                         preservesCustomSession = true,
-                        customActionSummary = if (count > 0) "单日排期 · ${count}动作" else "单日排期"
+                        customActionSummary = "单日多场 · 独立管理"
                     )
-                } else {
-                    val resolved = WorkoutPlanResolver.resolveWeeklyEntry(date, existingEntries)
-                    if (resolved != null) {
-                        DayPlanDraft(resolved.title, resolved.templateKey, resolved.isRestDay)
-                    } else {
-                        DayPlanDraft()
+                    dayPlanned.size == 1 -> {
+                        val plannedSession = dayPlanned.first()
+                        val tplName = plannedSession.templateKey?.let { templatesByKey[it]?.name }
+                        val resolvedTitle = plannedSession.title.trim().ifEmpty { tplName ?: "单日训练" }
+                        val count = plannedSession.decodedItems().size
+                        DayPlanDraft(
+                            title = resolvedTitle,
+                            templateKey = plannedSession.templateKey,
+                            isRestDay = false,
+                            preservesCustomSession = true,
+                            customActionSummary = if (count > 0) "单日排期 · ${count}动作" else "单日排期"
+                        )
+                    }
+                    else -> {
+                        val resolved = WorkoutPlanResolver.resolveWeeklyEntry(date, existingEntries)
+                        if (resolved != null) {
+                            DayPlanDraft(resolved.title, resolved.templateKey, resolved.isRestDay)
+                        } else {
+                            DayPlanDraft()
+                        }
                     }
                 }
                 (idx + 1) to draft
@@ -745,9 +772,10 @@ fun WeeklyPlanEditorSheet(
 
                                 val draft = drafts[weekday] ?: DayPlanDraft()
                                 if (!draft.preservesCustomSession) {
-                                    allSessions
-                                        .filter { it.dayKey == dk && it.status == WorkoutSessionStatus.PLANNED }
-                                        .forEach { stale -> app.database.workoutDao().deleteSession(stale) }
+                                    val dayPlanned = allSessions.filter { it.dayKey == dk && it.status == WorkoutSessionStatus.PLANNED }
+                                    if (dayPlanned.size == 1) {
+                                        app.database.workoutDao().deleteSession(dayPlanned.first())
+                                    }
                                 }
 
                                 if (repeatsWeekly) {

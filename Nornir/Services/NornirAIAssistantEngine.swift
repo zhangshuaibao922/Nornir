@@ -727,7 +727,7 @@ enum NornirAIToolDefinitions {
                     "occurredAt": ["type": "string", "description": "ISO-8601 时间或 YYYY-MM-DD"],
                     "amountFen": ["type": "integer", "minimum": 1, "description": "金额（分），38元 = 3800"],
                     "category": ["type": "string", "enum": categories],
-                    "isIncome": ["type": "boolean"],
+                    "isIncome": ["type": "boolean", "description": "消费、扣款、支出、付款一律填 false；仅真实收入、工资、收款或退款到账填 true"],
                     "id": ["type": "string"],
                     "merchant": ["type": "string"],
                     "note": ["type": "string"],
@@ -2652,7 +2652,8 @@ enum NornirAIToolExecutor {
         }
         let amountYuan = Double(amountFen) / 100.0
         let isIncome = (args["isIncome"] as? Bool) ?? false
-        let category = (args["category"] as? String).flatMap(ExpenseCategory.init(rawValue:)) ?? (isIncome ? .income : .other)
+        let rawCategory = (args["category"] as? String).flatMap(ExpenseCategory.init(rawValue:)) ?? (isIncome ? .income : .other)
+        let category: ExpenseCategory = isIncome ? .income : (rawCategory == .income ? .other : rawCategory)
         let merchant = (args["merchant"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? category.title
         let note = (args["note"] as? String) ?? ""
         let rememberMerchant = (args["rememberMerchant"] as? Bool) ?? false
@@ -3200,6 +3201,7 @@ final class AssistantConversationStore {
 
         return """
         你是 Nornir（诺伦）的本地个人健康、训练与账单记录助手。
+        语言要求：\(L10n.currentLanguage.aiResponseInstruction)
         当前上下文：
         - 今天（自然日）：\(todayKey)（周\(todayWeekdayChar)），本周一：\(weekStart)，下周一：\(nextWeekStart)
         - 当前界面选中日期：「这一天」= \(selectedKey)

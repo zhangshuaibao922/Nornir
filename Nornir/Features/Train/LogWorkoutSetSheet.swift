@@ -9,6 +9,7 @@ struct LogWorkoutSetSheet: View {
     @Query(sort: \EquipmentCategory.sortOrder) private var categories: [EquipmentCategory]
     @Query(sort: \GymEquipment.sortOrder) private var equipments: [GymEquipment]
     @Query(sort: \WorkoutSetLog.performedAt, order: .reverse) private var allLogs: [WorkoutSetLog]
+    @Query(sort: \BodyMetricRecord.recordedAt, order: .reverse) private var bodyRecords: [BodyMetricRecord]
 
     let targetDate: Date
     let initialPhase: WorkoutPhase
@@ -41,8 +42,38 @@ struct LogWorkoutSetSheet: View {
     @State private var resistanceText: String = ""
     @State private var distanceText: String = ""
     @State private var caloriesText: String = ""
+    @State private var isCaloriesManuallyEdited: Bool = false
     @State private var cardioNote: String = ""
     @State private var showCardioOptionalMetrics: Bool = false
+    @State private var config = AIConfigStore.shared
+    @FocusState private var focusedCardioMetric: CardioMetricKind?
+
+    private var effectiveBodyWeightKg: Double {
+        WorkoutCalorieEstimator.effectiveBodyWeightKg(
+            latestRecordedKg: bodyRecords.first(where: \.hasWeight)?.weightKg,
+            sex: config.bodySex
+        )
+    }
+
+    private func estimatedCardioCalories(for machine: GymEquipment?) -> Double {
+        guard let machine else { return 0 }
+        return WorkoutCalorieEstimator.estimateCardioCalories(
+            equipmentKey: machine.remoteKey,
+            equipmentName: machine.name,
+            durationMinutes: cardioMinutes,
+            bodyWeightKg: effectiveBodyWeightKg,
+            inclinePercent: parsePositiveDouble(inclineText),
+            speedKmh: parsePositiveDouble(speedText),
+            resistanceLevel: parsePositiveInt(resistanceText),
+            distanceKm: parsePositiveDouble(distanceText)
+        )
+    }
+
+    private func syncAutoCardioCaloriesIfNeeded(for machine: GymEquipment?) {
+        guard !isCaloriesManuallyEdited else { return }
+        let est = estimatedCardioCalories(for: machine)
+        caloriesText = est > 0 ? String(Int(est.rounded())) : ""
+    }
 
     @State private var showQuickAddEquipment: Bool = false
     @State private var showEquipmentHistory: Bool = false
@@ -532,10 +563,21 @@ struct LogWorkoutSetSheet: View {
         let activeMachine = selectedCardioEquipment ?? cardioEquipments.first
         let lastCardio = activeMachine.flatMap { lastHistoricalSet(for: $0, phase: .cardio) }
         let todayCardio = todayLogs(for: .cardio)
-        let isTreadmill = activeMachine?.remoteKey == "eq-treadmill"
-        let filledOptionalCount = [inclineText, speedText, resistanceText, distanceText, caloriesText]
-            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            .count
+        let cardioSpec = CardioEquipmentSpec.resolve(
+            equipmentKey: activeMachine?.remoteKey ?? "",
+            equipmentName: activeMachine?.name ?? ""
+        )
+        let estKcal = estimatedCardioCalories(for: activeMachine)
+        let displayKcal = Int((Double(caloriesText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")) ?? estKcal).rounded())
+        let filledOptionalCount = cardioSpec.fields.filter { field in
+            switch field.kind {
+            case .incline: return !inclineText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            case .speed: return !speedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            case .resistance: return !resistanceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            case .distance: return !distanceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            case .calories: return !caloriesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+        }.count
 
         return ScrollView {
             VStack(spacing: 16) {
@@ -556,7 +598,7 @@ struct LogWorkoutSetSheet: View {
                                     HStack(spacing: 6) {
                                         Image(systemName: eq.symbolName)
                                             .font(.caption.weight(.semibold))
-                                        Text(eq.name)
+                                        Text(eq.localizedName)
                                             .font(.subheadline.weight(.medium))
                                     }
                                     .padding(.horizontal, 13)
@@ -598,7 +640,7 @@ struct LogWorkoutSetSheet: View {
                                 .foregroundStyle(.secondary)
                             Spacer()
                             if let activeMachine {
-                                Text(activeMachine.name)
+                                Text(activeMachine.localizedName)
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(accent)
                             }
@@ -622,9 +664,10 @@ struct LogWorkoutSetSheet: View {
                                     .multilineTextAlignment(.center)
                                     .font(.system(size: 38, weight: .bold, design: .rounded))
                                     .monospacedDigit()
-                                Text("分钟")
+                                Text(displayKcal > 0 ? "分钟 · 预计消耗 \(displayKcal) kcal" : "分钟")
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(displayKcal > 0 ? accent : .secondary)
+                                    .monospacedDigit()
                             }
                             .frame(maxWidth: .infinity)
 
@@ -664,17 +707,38 @@ struct LogWorkoutSetSheet: View {
                                 columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
                                 spacing: 10
                             ) {
-                                if isTreadmill {
-                                    optionalMetricField(title: "坡度", placeholder: "如 12", unit: "%", text: $inclineText, decimal: true)
-                                    optionalMetricField(title: "速度", placeholder: "如 4.5", unit: "km/h", text: $speedText, decimal: true)
-                                    optionalMetricField(title: "距离", placeholder: "如 2.5", unit: "km", text: $distanceText, decimal: true)
-                                    optionalMetricField(title: "消耗热量", placeholder: "如 260", unit: "kcal", text: $caloriesText, decimal: false)
-                                } else {
-                                    optionalMetricField(title: "阻力 / 档位", placeholder: "如 8", unit: "档", text: $resistanceText, decimal: false)
-                                    optionalMetricField(title: "消耗热量", placeholder: "如 280", unit: "kcal", text: $caloriesText, decimal: false)
-                                    optionalMetricField(title: "距离", placeholder: "如 3.0", unit: "km", text: $distanceText, decimal: true)
-                                    optionalMetricField(title: "速度", placeholder: "如 6.0", unit: "km/h", text: $speedText, decimal: true)
-                                    optionalMetricField(title: "坡度", placeholder: "如 10", unit: "%", text: $inclineText, decimal: true)
+                                ForEach(cardioSpec.fields) { field in
+                                    let placeholder = (field.kind == .calories && estKcal > 0) ? "~\(Int(estKcal.rounded()))" : field.placeholder
+                                    optionalMetricField(
+                                        kind: field.kind,
+                                        title: field.localizedFullLabel,
+                                        placeholder: placeholder,
+                                        unit: field.unit,
+                                        text: Binding(
+                                            get: {
+                                                switch field.kind {
+                                                case .incline: return inclineText
+                                                case .speed: return speedText
+                                                case .resistance: return resistanceText
+                                                case .distance: return distanceText
+                                                case .calories: return caloriesText
+                                                }
+                                            },
+                                            set: { v in
+                                                switch field.kind {
+                                                case .incline: inclineText = v
+                                                case .speed: speedText = v
+                                                case .resistance: resistanceText = v
+                                                case .distance: distanceText = v
+                                                case .calories:
+                                                    caloriesText = v
+                                                    isCaloriesManuallyEdited = !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                                }
+                                                syncAutoCardioCaloriesIfNeeded(for: activeMachine)
+                                            }
+                                        ),
+                                        decimal: field.isDecimal
+                                    )
                                 }
                             }
                             .padding(.top, 10)
@@ -767,9 +831,13 @@ struct LogWorkoutSetSheet: View {
             .padding(16)
         }
         .background(Color(.systemGroupedBackground))
+        .onChange(of: cardioMinutes) { _, _ in
+            syncAutoCardioCaloriesIfNeeded(for: activeMachine)
+        }
     }
 
     private func optionalMetricField(
+        kind: CardioMetricKind,
         title: String,
         placeholder: String,
         unit: String,
@@ -785,16 +853,22 @@ struct LogWorkoutSetSheet: View {
                     .keyboardType(decimal ? .decimalPad : .numberPad)
                     .font(.subheadline.weight(.semibold))
                     .monospacedDigit()
+                    .focused($focusedCardioMetric, equals: kind)
+                    .frame(maxWidth: .infinity)
                 Text(unit)
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .frame(minHeight: 40)
             .background(
                 Color(.tertiarySystemGroupedBackground),
                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
+            .contentShape(Rectangle())
+            .onTapGesture {
+                focusedCardioMetric = kind
+            }
         }
     }
 
@@ -1199,18 +1273,27 @@ struct LogWorkoutSetSheet: View {
         withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
             selectedCardioEquipment = eq
         }
+        isCaloriesManuallyEdited = false
         if let last = lastHistoricalSet(for: eq, phase: .cardio) {
             cardioMinutes = last.durationMinutes > 0 ? last.durationMinutes : 30
             inclineText = last.inclinePercent > 0 ? WorkoutSetLog.cleanNumber(last.inclinePercent) : ""
             speedText = last.speedKmh > 0 ? WorkoutSetLog.cleanNumber(last.speedKmh) : ""
             resistanceText = last.resistanceLevel > 0 ? String(last.resistanceLevel) : ""
             distanceText = last.distanceKm > 0 ? WorkoutSetLog.cleanNumber(last.distanceKm) : ""
-            caloriesText = last.caloriesBurned > 0 ? String(Int(last.caloriesBurned.rounded())) : ""
+            let est = estimatedCardioCalories(for: eq)
+            if last.caloriesBurned > 0 {
+                caloriesText = String(Int(last.caloriesBurned.rounded()))
+            } else if est > 0 {
+                caloriesText = String(Int(est.rounded()))
+            } else {
+                caloriesText = ""
+            }
             cardioNote = ""
             showCardioOptionalMetrics = !last.cardioMetricsTags.isEmpty
         } else {
             cardioMinutes = 30
             clearCardioOptionals()
+            syncAutoCardioCaloriesIfNeeded(for: eq)
             showCardioOptionalMetrics = false
         }
         stepFeedbackCount += 1
@@ -1222,6 +1305,7 @@ struct LogWorkoutSetSheet: View {
         resistanceText = ""
         distanceText = ""
         caloriesText = ""
+        isCaloriesManuallyEdited = false
         cardioNote = ""
     }
 
@@ -1322,6 +1406,8 @@ struct LogWorkoutSetSheet: View {
 
     private func recordCardio(for equipment: GymEquipment) {
         let performedAt = resolvedPerformedDate()
+        let cleanedCal = caloriesText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
+        let resolvedKcal = Double(cleanedCal).map { max(0, $0) } ?? estimatedCardioCalories(for: equipment)
         let newLog = WorkoutSetLog(
             performedAt: performedAt,
             equipmentKey: equipment.remoteKey,
@@ -1340,7 +1426,7 @@ struct LogWorkoutSetSheet: View {
             speedKmh: parsePositiveDouble(speedText),
             resistanceLevel: parsePositiveInt(resistanceText),
             distanceKm: parsePositiveDouble(distanceText),
-            caloriesBurned: parsePositiveDouble(caloriesText)
+            caloriesBurned: resolvedKcal
         )
 
         equipment.lastUsedAt = Date()

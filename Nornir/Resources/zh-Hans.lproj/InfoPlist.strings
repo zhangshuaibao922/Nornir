@@ -1,0 +1,7 @@
+"NSCalendarsFullAccessUsageDescription" = "用于在 Apple 日历中创建专属「Nornir 健身记录」日历并同步你的训练摘要。";
+"NSCameraUsageDescription" = "用于拍摄餐食照片估算卡路里、拍摄体态参考照估算体脂率，以及扫描食品条形码。";
+"NSHealthShareUsageDescription" = "用于读取和对比你的日常活动能量目标。";
+"NSHealthUpdateUsageDescription" = "用于将餐食热量与营养素、体重及体脂率记录同步写入「Apple 健康」。";
+"NSMicrophoneUsageDescription" = "用于在 AI 助手中通过语音口述快速记录训练、饮食、体重与账单。";
+"NSPhotoLibraryUsageDescription" = "用于从相册选择餐食照片、体态参考照或支付截图以估算热量、体脂或自动记账。";
+"NSSpeechRecognitionUsageDescription" = "用于将你在 AI 助手中的语音实时转为文字，方便免打字记录。";
