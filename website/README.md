@@ -10,7 +10,7 @@
 
 ## 一、如何一键部署到 Google Cloud（Antigravity 远程 Agent 免绑卡方案）
 
-仓库根目录与本目录均已提供零依赖、非 root 的生产级 `Dockerfile` 与 `server.mjs`（默认监听 `0.0.0.0:$PORT`，默认 `8080`，提供 `/healthz` 健康检查）：
+仓库根目录与本目录均提供非 root 的 `Dockerfile`。网站默认监听 `0.0.0.0:8080`，可用 `PORT` 修改端口。公网健康检查使用 `/health`，服务同时保留 `/healthz` 兼容现有探针。
 
 1. 在 **Google Antigravity 远程 Agent**（`antigravity.google.com` 或桌面/移动端开启 Remote Agent 会话）中关联本仓库 `zhangshuaibao922/Nornir`。
 2. 直接发送指令：
@@ -35,3 +35,10 @@
 node website/server.mjs
 # 浏览器打开 http://127.0.0.1:8080
 ```
+
+## 四、部署验证
+
+- 访问 `/health`，确认返回 HTTP 200 和 `{"status":"ok","app":"nornir-website"}`。另核对首页、`/privacy.html` 和 `/support.html`。
+- 用浏览器从首页完整下载 APK，比对文件大小和 SHA-256。仅检查 `HEAD` 或小分片无法验证整包下载。
+- 源站对超过 32 MiB 的 APK 整包或分段 `GET` 省略 `Content-Length`，由 Node 以 HTTP/1.1 分块传输。`HEAD` 和小分片保留准确长度。抽查大、小范围请求均返回 `206`，核对 `Content-Range` 与实际字节。
+- 播放宣传片并跳转章节，核对 MP4 的整包长度与 `206` 分片响应。

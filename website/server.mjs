@@ -231,7 +231,8 @@ const server = http.createServer({ maxHeaderSize: 8192 }, (req, res) => {
   }
 
   const reqUrl = req.url || "/";
-  if (reqUrl.split("?")[0] === "/healthz") {
+  const route = reqUrl.split("?")[0];
+  if (route === "/health" || route === "/healthz") {
     res.writeHead(200, {
       ...SECURITY_HEADERS,
       "Content-Type": "application/json; charset=utf-8",
@@ -347,6 +348,7 @@ const server = http.createServer({ maxHeaderSize: 8192 }, (req, res) => {
     };
 
     const range = req.headers.range;
+    let byteRange;
     if (typeof range === "string" && range.length > 0) {
       // Allow only a single clean byte range (blocks multi-range DoS attacks)
       const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
@@ -362,23 +364,20 @@ const server = http.createServer({ maxHeaderSize: 8192 }, (req, res) => {
       }
 
       headers["Content-Range"] = `bytes ${start}-${end}/${stats.size}`;
-      headers["Content-Length"] = String(end - start + 1);
-      res.writeHead(206, headers);
-      if (method === "HEAD") {
-        res.end();
-        return;
-      }
-      streamFile({ start, end });
-      return;
+      byteRange = { start, end };
     }
 
-    headers["Content-Length"] = String(stats.size);
-    res.writeHead(200, headers);
+    const length = byteRange ? byteRange.end - byteRange.start + 1 : stats.size;
+    // Let Node stream large APK responses with chunked encoding on Cloud Run.
+    if (method === "HEAD" || !isApk || length <= 32 * 1024 * 1024) {
+      headers["Content-Length"] = String(length);
+    }
+    res.writeHead(byteRange ? 206 : 200, headers);
     if (method === "HEAD") {
       res.end();
       return;
     }
-    streamFile();
+    streamFile(byteRange);
   });
 });
 
