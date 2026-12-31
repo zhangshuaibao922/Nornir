@@ -25,6 +25,7 @@ struct MealsView: View {
     let onOpenMealsGoal: () -> Void
     var onOpenTrain: () -> Void = {}
 
+    @ScaledMetric(relativeTo: .largeTitle) private var calorieSize = 54.0
     @State private var config = AIConfigStore.shared
     @State private var showCamera = false
     @State private var selectedPhotoItem: PhotosPickerItem? = nil
@@ -50,20 +51,12 @@ struct MealsView: View {
         DayKeyFormatter.dayKey(for: selectedDate)
     }
 
-    private var displayedWeekDates: [Date] {
-        DayKeyFormatter.weekDates(for: selectedDate)
-    }
-
     private var isViewingToday: Bool {
         calendar.isDateInToday(selectedDate)
     }
 
     private var loggedDayKeys: Set<String> {
         Set(allMeals.map(\.dayKey))
-    }
-
-    private var weekHasAnyLogs: Bool {
-        displayedWeekDates.contains { loggedDayKeys.contains(DayKeyFormatter.dayKey(for: $0)) }
     }
 
     private var dayMeals: [MealRecord] {
@@ -140,38 +133,25 @@ struct MealsView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 36)
             }
-            .background(Color(.systemGroupedBackground))
-            .navigationTitle("饮食")
+            .background(NornirTheme.dashboardBackground(.meals))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
+                NornirDashboardToolbar(
+                    title: NornirTab.meals.title,
+                    shortcut: config.snapshot.isConfigured
+                        ? L10n.pick(zhHans: "拍照", zhHant: "拍照", en: "Photo", ja: "撮影")
+                        : L10n.pick(zhHans: "记餐", zhHant: "記餐", en: "Log", ja: "記録"),
+                    onShortcut: {
                         hapticSoftCount += 1
-                        showDatePickerSheet = true
-                    } label: {
-                        Image(systemName: "calendar")
-                    }
-                    .tint(.primary)
-                    .accessibilityLabel("选择日期")
-                }
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: onOpenAssistant) {
-                        Image(systemName: "sparkles")
-                    }
-                    .tint(.primary)
-                    .accessibilityLabel("打开 AI 助手")
-                }
-
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: onOpenSettings) {
-                        Image(systemName: "gearshape")
-                    }
-                    .tint(.primary)
-                    .accessibilityLabel("设置")
-                }
+                        if config.snapshot.isConfigured {
+                            triggerCameraOrPicker()
+                        } else {
+                            openManualSheet(for: activeMealNudgeNow.map { mealType(for: $0.slot) })
+                        }
+                    },
+                    onOpenAssistant: onOpenAssistant,
+                    onOpenSettings: onOpenSettings
+                )
             }
             .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhotoItem, matching: .images)
             .onChange(of: selectedPhotoItem) { _, newItem in
@@ -259,121 +239,29 @@ struct MealsView: View {
         }
     }
 
-    // MARK: - Card A: Weekly Meal Calendar (Unified with Train's Weekly Strip)
-
     private var weeklyCalendarCard: some View {
-        NornirCard(padding: 16) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .center) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("饮食日历")
-                            .font(.headline)
-
-                        Text(DayKeyFormatter.weekRangeFullLabel(for: selectedDate))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
-
-                    Spacer()
-
-                    if !isViewingToday {
-                        Button("回到今天") {
-                            withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
-                                selectedDate = Date()
-                            }
-                            hapticSoftCount += 1
-                        }
-                        .font(.caption.weight(.semibold))
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                        .tint(NornirTheme.mealsAccent)
-                    } else if let nudge = activeMealNudgeNow {
-                        Button {
-                            hapticSoftCount += 1
-                            openManualSheet(for: mealType(for: nudge.slot))
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(NonoMascotPose.hungry.assetName)
-                                    .resizable()
-                                    .interpolation(.high)
-                                    .scaledToFit()
-                                    .frame(width: 28, height: 28)
-                                Text("记\(nudge.slot.rawValue)")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(NornirTheme.mealsAccent)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(NornirTheme.mealsAccent.opacity(0.12), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(nudge.slot.cuteHeadline)，点击记餐")
-                    }
+        let logged = loggedDayKeys
+        return VStack(spacing: 4) {
+            NornirPeriodHeader(
+                tab: .meals, date: selectedDate, actionTitle: L10n.t("饮食目标"),
+                onCalendar: {
+                    hapticSoftCount += 1
+                    showDatePickerSheet = true
+                },
+                onAction: onOpenMealsGoal,
+                onReset: {
+                    withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) { selectedDate = Date() }
                 }
-
-                HStack(spacing: 0) {
-                    ForEach(Array(displayedWeekDates.enumerated()), id: \.offset) { idx, date in
-                        let dk = DayKeyFormatter.dayKey(for: date)
-                        let isSelected = dk == selectedDayKey
-                        let isToday = calendar.isDateInToday(date)
-                        let hasLogs = loggedDayKeys.contains(dk)
-
-                        Button {
-                            withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
-                                selectedDate = date
-                            }
-                            hapticSoftCount += 1
-                        } label: {
-                            VStack(spacing: 5) {
-                                Text(DayKeyFormatter.weekdayShortLabel(for: idx + 1))
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
-
-                                Text("\(calendar.component(.day, from: date))")
-                                    .font(.headline.weight(.semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(
-                                        isSelected ? .white : (isToday ? NornirTheme.mealsAccent : .primary)
-                                    )
-                                    .frame(width: 34, height: 34)
-                                    .background {
-                                        if isSelected {
-                                            Circle().fill(NornirTheme.mealsFilledAccent)
-                                        } else if isToday {
-                                            Circle().strokeBorder(NornirTheme.mealsAccent, lineWidth: 1.5)
-                                        }
-                                    }
-
-                                if weekHasAnyLogs {
-                                    Circle()
-                                        .fill(hasLogs ? NornirTheme.mealsAccent : Color.clear)
-                                        .frame(width: 4, height: 4)
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 2)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, -4)
-                .gesture(
-                    DragGesture(minimumDistance: 30)
-                        .onEnded { value in
-                            if value.translation.width < -40 {
-                                shiftWeek(by: 1)
-                            } else if value.translation.width > 40 {
-                                shiftWeek(by: -1)
-                            }
-                        }
-                )
+            )
+            NornirWeekStrip(tab: .meals, selection: $selectedDate) { date in
+                Circle()
+                    .fill(logged.contains(DayKeyFormatter.dayKey(for: date)) ? NornirTheme.mealsAccent : .clear)
+                    .frame(width: 5, height: 5)
             }
         }
     }
 
-    // MARK: - Card B: Daily Nutrition Dashboard + Grounded Action Hierarchy
+    // MARK: - Daily nutrition
 
     private var dailyNutritionCard: some View {
         let baseGoal = max(500, Double(config.dailyCalorieGoal))
@@ -421,180 +309,191 @@ struct MealsView: View {
             )
         }()
 
-        return NornirCard {
-            VStack(spacing: 16) {
-                HStack(spacing: 18) {
+        let intakeLabel = isViewingToday
+            ? L10n.pick(zhHans: "今日摄入", zhHant: "今日攝取", en: "Today’s intake", ja: "今日の摂取量")
+            : DayKeyFormatter.shortDateTitle(for: selectedDate)
+
+        return VStack(spacing: 20) {
+            Button(action: onOpenMealsGoal) {
+                VStack(spacing: 14) {
                     ZStack {
+                        NornirHeroArt(.meals)
+                            .frame(height: 184)
                         Circle()
-                            .stroke(NornirTheme.mealsAccent.opacity(0.14), lineWidth: 10)
+                            .stroke(NornirTheme.mealsAccent.opacity(0.12), lineWidth: 13)
                         Circle()
                             .trim(from: 0, to: progress)
                             .stroke(
-                                isOver ? Color.red : NornirTheme.mealsAccent,
-                                style: StrokeStyle(lineWidth: 10, lineCap: .round)
+                                isOver ? AnyShapeStyle(Color.red) : AnyShapeStyle(AngularGradient(
+                                    colors: [.orange, .yellow, .orange, NornirTheme.mealsAccent], center: .center
+                                )),
+                                style: StrokeStyle(lineWidth: 13, lineCap: .round)
                             )
                             .rotationEffect(.degrees(-90))
                             .animation(NornirMotion.standard(reduceMotion: reduceMotion), value: progress)
+                    }
+                    .frame(height: 188)
+                    .padding(.vertical, 8)
 
-                        VStack(spacing: 2) {
-                            Text("\(Int(totalCalories.rounded()))")
-                                .font(.system(size: 24, weight: .bold, design: .rounded))
-                                .monospacedDigit()
+                    VStack(spacing: 3) {
+                        Text(intakeLabel)
+                            .font(.headline)
+                            .foregroundStyle(.secondary)
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(Int(totalCalories.rounded()), format: .number)
+                                .font(.system(size: calorieSize, weight: .bold, design: .rounded))
+                                .contentTransition(.numericText(value: totalCalories))
                             Text("kcal")
-                                .font(.caption2)
+                                .font(.title2.weight(.semibold))
                                 .foregroundStyle(.secondary)
                         }
-                    }
-                    .frame(width: 96, height: 96)
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        Button(action: onOpenMealsGoal) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(headlineText)
-                                    .font(.headline)
-                                    .foregroundStyle(isOver ? Color.red : Color.primary)
-                                    .monospacedDigit()
-                                HStack(spacing: 4) {
-                                    Text(goalSubtitleText)
-                                        .font(.caption)
-                                        .foregroundStyle(NornirTheme.secondaryLabel)
-                                        .monospacedDigit()
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.85)
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 9, weight: .semibold))
-                                        .foregroundStyle(NornirTheme.secondaryLabel)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                        HStack(spacing: 4) {
+                            Text(headlineText)
+                                .monospacedDigit()
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.bold())
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("调整每日热量与蛋白质目标")
-
-                        HStack(spacing: 12) {
-                            macroColumn(title: "蛋白质", value: totalProtein, goal: Double(config.dailyProteinGoal), color: NornirTheme.proteinColor)
-                            macroColumn(title: "碳水", value: totalCarbs, goal: 220, color: NornirTheme.carbsColor)
-                            macroColumn(title: "脂肪", value: totalFat, goal: 65, color: NornirTheme.fatColor)
-                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(isOver ? Color.red : NornirTheme.mealsAccent)
+                        Text(goalSubtitleText)
+                            .font(.caption)
+                            .foregroundStyle(NornirTheme.secondaryLabel)
+                            .monospacedDigit()
                     }
+                    .multilineTextAlignment(.center)
                 }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("调整每日热量与蛋白质目标")
 
-                if workoutBurnKcal > 0 {
-                    let netKcal = Int((totalCalories - burn.totalBurnedKcal).rounded())
+            HStack(spacing: 24) {
+                macroColumn(title: "蛋白质", value: totalProtein, goal: Double(config.dailyProteinGoal), color: NornirTheme.proteinColor)
+                macroColumn(title: "碳水", value: totalCarbs, goal: 220, color: NornirTheme.carbsColor)
+                macroColumn(title: "脂肪", value: totalFat, goal: 65, color: NornirTheme.fatColor)
+            }
+
+            if workoutBurnKcal > 0 {
+                let netKcal = Int((totalCalories - burn.totalBurnedKcal).rounded())
+                Button {
+                    hapticSoftCount += 1
+                    onOpenTrain()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "flame.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NornirTheme.trainAccent)
+                        Text(L10n.pick(
+                            zhHans: "运动消耗 \(workoutBurnKcal.formatted()) kcal",
+                            zhHant: "運動消耗 \(workoutBurnKcal.formatted()) kcal",
+                            en: "Workout Burn \(workoutBurnKcal.formatted()) kcal",
+                            ja: "運動消費 \(workoutBurnKcal.formatted()) kcal"
+                        ))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        Spacer(minLength: 4)
+                        Text(L10n.pick(
+                            zhHans: "净摄入 \(netKcal.formatted()) kcal",
+                            zhHant: "淨攝取 \(netKcal.formatted()) kcal",
+                            en: "Net \(netKcal.formatted()) kcal",
+                            ja: "純摂取 \(netKcal.formatted()) kcal"
+                        ))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(NornirTheme.trainAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("查看当日训练记录，运动消耗 \(workoutBurnKcal) 千卡")
+            }
+
+            VStack(spacing: 10) {
+                if isAIConfigured {
                     Button {
                         hapticSoftCount += 1
-                        onOpenTrain()
+                        triggerCameraOrPicker()
                     } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "flame.fill")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(NornirTheme.trainAccent)
-                            Text(L10n.pick(
-                                zhHans: "运动消耗 \(workoutBurnKcal.formatted()) kcal",
-                                zhHant: "運動消耗 \(workoutBurnKcal.formatted()) kcal",
-                                en: "Workout Burn \(workoutBurnKcal.formatted()) kcal",
-                                ja: "運動消費 \(workoutBurnKcal.formatted()) kcal"
-                            ))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                            Spacer(minLength: 4)
-                            Text(L10n.pick(
-                                zhHans: "净摄入 \(netKcal.formatted()) kcal",
-                                zhHant: "淨攝取 \(netKcal.formatted()) kcal",
-                                en: "Net \(netKcal.formatted()) kcal",
-                                ja: "純摂取 \(netKcal.formatted()) kcal"
-                            ))
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(NornirTheme.trainAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .contentShape(Rectangle())
+                        Label("拍餐算卡", systemImage: "camera.fill")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 30)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("查看当日训练记录，运动消耗 \(workoutBurnKcal) 千卡")
-                }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .buttonBorderShape(.capsule)
+                    .tint(NornirTheme.mealsFilledAccent)
 
-                // Single grounded primary CTA + clean secondary links when AI is configured
-                VStack(spacing: 10) {
-                    if isAIConfigured {
+                    HStack(spacing: 0) {
                         Button {
                             hapticSoftCount += 1
-                            triggerCameraOrPicker()
+                            showPhotoPicker = true
                         } label: {
-                            Label("拍餐算卡", systemImage: "camera.fill")
-                                .font(.headline)
-                                .frame(maxWidth: .infinity, minHeight: 24)
+                            Label("相册识餐", systemImage: "photo")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .frame(maxWidth: .infinity, minHeight: 34)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .buttonBorderShape(.capsule)
-                        .tint(NornirTheme.mealsFilledAccent)
+                        .buttonStyle(.plain)
 
-                        HStack(spacing: 0) {
-                            Button {
-                                hapticSoftCount += 1
-                                showPhotoPicker = true
-                            } label: {
-                                Label("相册识餐", systemImage: "photo")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                    .frame(maxWidth: .infinity, minHeight: 34)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
+                        Divider().frame(height: 16)
 
-                            Divider().frame(height: 16)
-
-                            Button {
-                                hapticSoftCount += 1
-                                openManualSheet(for: nil)
-                            } label: {
-                                Label("手动 / 扫码", systemImage: "barcode.viewfinder")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                    .frame(maxWidth: .infinity, minHeight: 34)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    } else {
                         Button {
                             hapticSoftCount += 1
                             openManualSheet(for: nil)
                         } label: {
-                            Label("手动 / 扫码记餐", systemImage: "plus")
-                                .font(.headline)
-                                .frame(maxWidth: .infinity, minHeight: 24)
+                            Label("手动 / 扫码", systemImage: "barcode.viewfinder")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .frame(maxWidth: .infinity, minHeight: 34)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .buttonBorderShape(.capsule)
-                        .tint(NornirTheme.mealsFilledAccent)
+                        .buttonStyle(.plain)
                     }
+                } else {
+                    Button {
+                        hapticSoftCount += 1
+                        openManualSheet(for: nil)
+                    } label: {
+                        Label("手动 / 扫码记餐", systemImage: "plus")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 30)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .buttonBorderShape(.capsule)
+                    .tint(NornirTheme.mealsFilledAccent)
                 }
             }
         }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
     }
 
     private func macroColumn(title: String, value: Double, goal: Double, color: Color) -> some View {
         let ratio = min(1.0, value / max(1, goal))
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption2)
+        return VStack(spacing: 6) {
+            Text(L10n.t(title))
+                .font(.subheadline)
                 .foregroundStyle(NornirTheme.secondaryLabel)
-            Text("\(Int(value.rounded()))g")
-                .font(.caption.weight(.bold))
+            Text("\(Int(value.rounded())) g")
+                .font(.system(.title3, design: .rounded, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 .monospacedDigit()
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
@@ -609,11 +508,12 @@ struct MealsView: View {
     // MARK: - Card C: Structured 4 Meal Slots (Breakfast / Lunch / Dinner / Snack)
 
     private var mealSlotsCard: some View {
-        NornirCard(padding: 0) {
+        let nudge = activeMealNudgeNow
+        return NornirCard(padding: 0) {
             VStack(spacing: 0) {
                 ForEach(Array(MealType.allCases.enumerated()), id: \.element.id) { idx, type in
                     let slotMeals = mealsByType[type] ?? []
-                    mealSlotSection(type: type, meals: slotMeals)
+                    mealSlotSection(type: type, meals: slotMeals, suggested: nudge.map { mealType(for: $0.slot) == type } ?? false)
 
                     if idx < MealType.allCases.count - 1 {
                         Divider().padding(.leading, 52)
@@ -623,7 +523,7 @@ struct MealsView: View {
         }
     }
 
-    private func mealSlotSection(type: MealType, meals: [MealRecord]) -> some View {
+    private func mealSlotSection(type: MealType, meals: [MealRecord], suggested: Bool) -> some View {
         let slotCalories = meals
             .filter { $0.status == .completed || $0.status == .manual }
             .reduce(0.0) { $0 + $1.effectiveCalories }
@@ -652,10 +552,17 @@ struct MealsView: View {
                     hapticSoftCount += 1
                     openManualSheet(for: type)
                 } label: {
-                    Image(systemName: "plus")
-                        .font(.subheadline.weight(.semibold))
+                    HStack(spacing: 4) {
+                        if suggested {
+                            Text(L10n.pick(zhHans: "现在记", zhHant: "現在記", en: "Log now", ja: "今すぐ記録"))
+                                .font(.caption.weight(.semibold))
+                        }
+                        Image(systemName: "plus")
+                            .font(.subheadline.weight(.semibold))
+                    }
                         .foregroundStyle(NornirTheme.mealsAccent)
-                        .frame(width: 44, height: 44)
+                        .padding(.horizontal, 8)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -906,15 +813,6 @@ struct MealsView: View {
         modelContext.insert(copy)
         try? modelContext.save()
         hapticSuccessCount += 1
-    }
-
-    private func shiftWeek(by deltaWeeks: Int) {
-        withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
-            if let shifted = calendar.date(byAdding: .day, value: deltaWeeks * 7, to: selectedDate) {
-                selectedDate = shifted
-            }
-        }
-        hapticSoftCount += 1
     }
 
     private func combineDateWithCurrentTime(_ date: Date) -> Date {

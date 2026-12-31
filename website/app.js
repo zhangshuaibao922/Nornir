@@ -60,22 +60,22 @@
      ------------------------------------------------------------------------ */
   const CALLOUT_COPY = {
     train: {
-      leftKicker: "周计划 · 自然闭环",
-      leftBody: "计划内按表开练，计划外自由练自动标记「自由练 ✓」，不再打乱固定模板。",
-      rightKicker: "全量原生同步",
-      rightBody: "内置 50+ 器械库与正反面肌群热力图，训练记录自动汇总写入系统日历。",
+      leftKicker: "同一天，两场训练",
+      leftBody: "早上练肩，晚上跑步。两场各自保存，练完一场再开始下一场。",
+      rightKicker: "每组单独调整",
+      rightBody: "每组的重量和次数都能单独改，一场训练里的调整不会影响其他场次。",
     },
     meals: {
       leftKicker: "拍照算卡 · 份量微调",
       leftBody: "拍照或选图后台识别菜品克重与三大营养素，支持 0.5×–1.5× 快捷倍率重算。",
-      rightKicker: "四餐分栏 · 健康写入",
-      rightBody: "早/午/晚/加餐一目了然，同步写入 Apple 健康与 Android Health Connect。",
+      rightKicker: "每日摄入与营养",
+      rightBody: "橙色圆环显示今天的热量进度，下面列出蛋白质、碳水和脂肪。",
     },
     spend: {
       leftKicker: "零手动 · 自动记账",
       leftBody: "支持 Apple Pay、扣款短信、通知栏监听与轻敲背面截屏本地离线 OCR 记账。",
-      rightKicker: "预算节奏 · 防重入账",
-      rightBody: "预算进度条叠加「本月已过」时间刻度线，仅记扣款并自带 5 分钟防重机制。",
+      rightKicker: "本月花了多少",
+      rightBody: "柱状图按天展示支出。剩余预算、日均支出和本月收入就在下方。",
     },
   };
 
@@ -470,7 +470,7 @@
 
   document.querySelectorAll("[data-apk-download]").forEach((link) => {
     link.addEventListener("click", () => {
-      showToast("正在开始下载 Nornir-Android-v1.0.0.apk（31.6 MB）…");
+      showToast("正在开始下载 Nornir-Android-v1.0.0.apk（34.9 MB）…");
     });
   });
 

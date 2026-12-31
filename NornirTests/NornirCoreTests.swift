@@ -5,6 +5,75 @@ import Testing
 
 struct NornirCoreTests {
 
+    @Test("桌面多场先选训练，旧按钮不会启动另一场，跳组后按未完成的实际组号记录")
+    @MainActor
+    func widgetActionsStayWithTheSelectedWorkout() throws {
+        let database = NornirModelContainer.makePreviewContainer()
+        let context = database.mainContext
+        let suite = "nornir.test.workout.\(UUID())"
+        let store = try #require(UserDefaults(suiteName: suite))
+        defer { store.removePersistentDomain(forName: suite) }
+        let now = Date()
+        let day = DayKeyFormatter.dayKey(for: now)
+        let item = WorkoutSessionItem(
+            equipmentKey: "eq-bench", equipmentName: "卧推", categoryKey: "cat-chest",
+            phaseRaw: "strength", unit: "kg",
+            rows: [.init(weight: 40, reps: 10), .init(weight: 45, reps: 8), .init(weight: 50, reps: 6)]
+        )
+        let first = WorkoutSession(dayKey: day, title: "晨练", plannedItems: [item])
+        let second = WorkoutSession(dayKey: day, title: "晚练", plannedItems: [item])
+        context.insert(first)
+        context.insert(second)
+        try context.save()
+        let choice = WidgetSyncService.buildSnapshot(in: context, now: now)
+        #expect(choice.workoutMode == .chooseSession && choice.sessionId == nil)
+        NornirWidgetStore.saveSnapshot(choice, to: store, reloadWidgets: false)
+        NornirWidgetStore.applyStartPlannedWorkout(sessionId: nil, now: now, in: store, reloadWidgets: false)
+        #expect(NornirWidgetStore.loadPendingActions(from: store).isEmpty)
+
+        first.status = .inProgress
+        context.insert(WorkoutSetLog(performedAt: now, equipmentKey: item.equipmentKey,
+                                     equipmentNameSnapshot: item.equipmentName, categoryKeySnapshot: item.categoryKey,
+                                     setIndex: 2, weight: 45, reps: 8, sessionId: first.id, sessionItemId: item.id))
+        try context.save()
+        let active = WidgetSyncService.buildSnapshot(in: context, now: now)
+        #expect(active.currentExercise?.targetWeight == 40)
+        NornirWidgetStore.saveSnapshot(active, to: store, reloadWidgets: false)
+        NornirWidgetStore.applyCompleteNextSet(sessionId: second.id.uuidString, now: now, in: store, reloadWidgets: false)
+        #expect(NornirWidgetStore.loadPendingActions(from: store).isEmpty)
+        let after = NornirWidgetStore.applyCompleteNextSet(sessionId: first.id.uuidString,
+                                                          now: now.addingTimeInterval(2), in: store, reloadWidgets: false)
+        #expect(after.currentExercise?.targetWeight == 50 && after.currentExercise?.targetReps == 6)
+        let stale = PendingWidgetAction(createdAt: now, dayKey: day, sessionId: second.id.uuidString, kind: .startPlannedWorkout)
+        NornirWidgetStore.savePendingActions([stale] + NornirWidgetStore.loadPendingActions(from: store), to: store)
+        #expect(WidgetSyncService.consumePendingActions(in: context, store: store))
+        let logs = try context.fetch(FetchDescriptor<WorkoutSetLog>())
+        #expect(logs.map(\.setIndex).sorted() == [1, 2] && logs.allSatisfy { $0.sessionId == first.id })
+        #expect(second.status == .planned)
+    }
+
+    @Test("同一天两场训练使用相同器械时，只按最近一场预填，保留独立的旧版自由记录")
+    func latestSetsAreScopedToOneSession() {
+        let day = Calendar.current.startOfDay(for: Date())
+        let morning = UUID(), evening = UUID()
+        func log(_ seconds: TimeInterval, _ session: UUID?) -> WorkoutSetLog {
+            WorkoutSetLog(performedAt: day.addingTimeInterval(seconds), equipmentKey: "eq-leg-press",
+                          equipmentNameSnapshot: "倒蹬机", categoryKeySnapshot: "cat-legs",
+                          phase: .strength, weight: 80, reps: 10, sessionId: session)
+        }
+        let first = log(100, morning), second = log(200, evening), third = log(300, evening)
+        second.setIndex = 2
+        let free = log(400, nil), last = log(500, nil)
+        let tomorrow = log(100000, UUID())
+        func latest(_ logs: [WorkoutSetLog], excluding session: UUID? = nil) -> [UUID] {
+            WorkoutPlanResolver.latestSessionLogs(for: "eq-leg-press", phase: .strength,
+                                                  allLogs: logs, excludingSessionId: session, throughDayKey: first.dayKey).map(\.id)
+        }
+        #expect(latest([third, tomorrow, first, second]) == [third.id, second.id])
+        #expect(latest([first, third, second], excluding: evening) == [first.id])
+        #expect(latest([first, last, third, free]) == [free.id, last.id])
+    }
+
     @Test("WeChat Pay screenshot OCR parsing extracts merchant, amount, source, and category")
     func testWeChatPayParsing() {
         let ocr = """
@@ -343,6 +412,88 @@ struct NornirCoreTests {
         #expect(points[2].movingAverage == 74.0)
     }
 
+    @Test("Editing an existing weigh-in in jin preserves its identity, time, and body composition")
+    @MainActor
+    func testEditWeightInPlace() throws {
+        let container = NornirModelContainer.makePreviewContainer()
+        let context = container.mainContext
+        let time = Date(timeIntervalSince1970: 1_768_500_012)
+        let record = BodyMetricRecord(
+            recordedAt: time, weightKg: 68.25, bodyFatPercent: 17.5,
+            bodyFatRangeLabel: "16%~18%", bodyFatTierTitle: "健康理想状态",
+            estimationMethod: .aiPhoto, visualObservations: "已估算", note: "晨起",
+            heightCm: 176, waistCm: 80, syncedToHealthKit: true, photoData: Data([1, 2, 3])
+        )
+        context.insert(record)
+        try context.save()
+
+        var draft = BodyWeightDraft(editing: record, isJin: true)
+        #expect(draft.displayWeight == 136.5)
+        draft.weightText = ""
+        let invalid = try draft.save(in: context)
+        #expect(invalid == nil)
+        draft.weightText = "0.001"
+        #expect(draft.weightKg == nil)
+        draft.weightText = "135,5"
+        draft.changeUnit(toJin: false)
+        #expect(draft.displayWeight == 67.75)
+        draft.changeUnit(toJin: true)
+        #expect(draft.displayWeight == 135.5)
+        #expect(record.weightKg == 68.25)
+        #expect(record.syncedToHealthKit)
+        _ = try draft.save(in: context)
+
+        let reader = ModelContext(container)
+        let records = try reader.fetch(FetchDescriptor<BodyMetricRecord>())
+        #expect(records.count == 1)
+        let updated = try #require(records.first)
+        #expect(updated.id == record.id)
+        #expect(updated.weightKg == 67.75)
+        #expect(updated.formattedWeight(unit: "kg").contains("75 kg"))
+        #expect(updated.recordedAt == time)
+        #expect(updated.note == "晨起")
+        #expect(updated.estimationMethod == .aiPhoto)
+        #expect(updated.bodyFatPercent == 17.5)
+        #expect(updated.bodyFatRangeLabel == "16%~18%")
+        #expect(updated.visualObservations == "已估算")
+        #expect(updated.waistCm == 80)
+        #expect(updated.photoData == Data([1, 2, 3]))
+        #expect(!updated.syncedToHealthKit)
+        let points = BodyCompositionAdvisor.buildTrendPoints(records: records, extractValue: { $0.weightKg })
+        #expect(points.first?.value == 67.75)
+    }
+
+    @Test("A separate weigh-in on the same day remains intact when correcting an earlier entry")
+    @MainActor
+    func testWeightEditAndCreate() throws {
+        let container = NornirModelContainer.makePreviewContainer()
+        let context = container.mainContext
+        let day = try #require(DayKeyFormatter.date(from: "2026-12-21"))
+        var draft = BodyWeightDraft(targetDate: day, initialWeightKg: 72.5, isJin: false)
+        draft.recordedAt = day.addingTimeInterval(8 * 3600)
+        draft.bodyFatText = "17.5"
+        let first = try #require(try draft.save(in: context))
+        draft.recordedAt = day.addingTimeInterval(18 * 3600)
+        draft.weightText = "73.2"
+        let second = try #require(try draft.save(in: context))
+        #expect(first.id != second.id)
+
+        var edit = BodyWeightDraft(editing: first, isJin: false)
+        edit.recordedAt = first.recordedAt.addingTimeInterval(-86_400)
+        edit.weightText = "71.5"
+        edit.note = "空腹"
+        _ = try edit.save(in: context)
+        #expect(try context.fetchCount(FetchDescriptor<BodyMetricRecord>()) == 2)
+        #expect(first.dayKey == "2026-12-20")
+        #expect(first.weightKg == 71.5)
+        #expect(first.bodyFatPercent == 17.5)
+        #expect(first.note == "空腹")
+        #expect(second.dayKey == "2026-12-21")
+        #expect(second.weightKg == 73.2)
+        let points = BodyCompositionAdvisor.buildTrendPoints(records: [first, second], extractValue: { $0.weightKg })
+        #expect(points.map(\.value) == [71.5, 73.2])
+    }
+
     @Test("WorkoutAnalytics calculates Epley 1RM, weekly muscle heatmap load, and per-exercise progression")
     @MainActor
     func testWorkoutAnalyticsAndTemplateSeeding() throws {
@@ -377,6 +528,31 @@ struct NornirCoreTests {
         let templates = try ctx.fetch(FetchDescriptor<WorkoutTemplate>())
         #expect(templates.count >= 6)
         #expect(templates.contains(where: { $0.remoteKey == "tpl-preset-beginner-fullbody" }))
+    }
+
+    @Test("Materializing one weekly workout clears only that date and keeps later weeks intact")
+    @MainActor
+    func testMaterializedWeeklyWorkoutOnlyClearsItsOccurrence() throws {
+        let container = NornirModelContainer.makePreviewContainer()
+        let context = container.mainContext
+        let repeatPlan = WeeklyPlanEntry(weekStartKey: "2026-12-28", weekday: 3, repeatsWeekly: true, title: "背")
+        let oneOff = WeeklyPlanEntry(weekStartKey: "2026-12-28", weekday: 4, title: "腿", templateKey: "tpl-preset-legs")
+        context.insert(repeatPlan)
+        context.insert(oneOff)
+        try context.save()
+
+        let wed = try #require(DayKeyFormatter.date(from: "2026-12-30"))
+        let thu = try #require(DayKeyFormatter.date(from: "2026-12-31"))
+        let nextWed = try #require(DayKeyFormatter.date(from: "2027-01-06"))
+        WorkoutPlanResolver.clearOccurrence(on: wed, in: context)
+        WorkoutPlanResolver.clearOccurrence(on: thu, in: context)
+        try context.save()
+
+        let entries = try context.fetch(FetchDescriptor<WeeklyPlanEntry>())
+        #expect(entries.count == 3 && oneOff.isExplicitClear)
+        #expect(WorkoutPlanResolver.resolveWeeklyEntry(for: wed, entries: entries) == nil)
+        #expect(WorkoutPlanResolver.resolveWeeklyEntry(for: thu, entries: entries) == nil)
+        #expect(WorkoutPlanResolver.resolveWeeklyEntry(for: nextWed, entries: entries)?.id == repeatPlan.id)
     }
 
     @Test("WeeklyPlanResolver honors single-week override, explicit clear, repeating precedence, unit volume, and PR recomputation")
@@ -492,6 +668,112 @@ struct NornirCoreTests {
         }
     }
 
+    @Test("训练助手保留周计划，按 ID 独立管理同日多场并禁止并行开练")
+    @MainActor
+    func testAssistantSameDaySessions() async throws {
+        let container = NornirModelContainer.makePreviewContainer()
+        let context = container.mainContext
+        WorkoutTemplateSeeder.seedIfNeeded(in: context)
+        let day = try #require(DayKeyFormatter.date(from: "2026-12-28"))
+        let scope = AIAssistantDataScope(allowTrain: true, allowBody: false, allowMeals: false, allowSpend: false)
+        func call(_ name: String, _ args: String) async -> AssistantToolExecutionOutcome {
+            await NornirAIToolExecutor.execute(toolName: name, argumentsJSON: args, in: context, scope: scope, selectedDate: day)
+        }
+        let weekly = await call("set_weekly_plan", #"{"weekStart":"2026-12-28","scope":"repeatsWeekly","days":[{"weekday":1,"action":"workout","title":"晨练","templateKey":"tpl-preset-push"}]}"#)
+        let duplicate = await call("set_weekly_plan", #"{"weekStart":"2026-12-28","days":[{"weekday":1,"action":"clear"},{"weekday":1,"action":"rest"}]}"#)
+        #expect(weekly.succeeded && !duplicate.succeeded)
+        let extra = await call("save_workout_plan_task", #"{"day":"2026-12-28","title":"晚练","templateKey":"tpl-preset-push","additional":true}"#)
+        let sessions = try context.fetch(FetchDescriptor<WorkoutSession>())
+        #expect(extra.succeeded && sessions.count == 2)
+        let entries = try context.fetch(FetchDescriptor<WeeklyPlanEntry>())
+        let nextWeek = try #require(DayKeyFormatter.date(from: "2027-01-04"))
+        #expect(WorkoutPlanResolver.resolveWeeklyEntry(for: day, entries: entries) == nil)
+        #expect(WorkoutPlanResolver.resolveWeeklyEntry(for: nextWeek, entries: entries)?.title == "晨练")
+        let first = try #require(sessions.first { $0.title == "晨练" })
+        let second = try #require(sessions.first { $0.title == "晚练" })
+        #expect(first.templateKey == second.templateKey && first.id != second.id)
+        #expect(first.plannedItems.count > 1 && extra.resultJSON.contains(second.id.uuidString))
+
+        let started = await call("update_workout_session", #"{"sessionId":"\#(first.id)","action":"start"}"#)
+        let third = await call("save_workout_plan_task", #"{"day":"2026-12-28","title":"拉伸"}"#)
+        let renamed = await call("save_workout_plan_task", #"{"sessionId":"\#(second.id)","day":"2026-12-28","title":"晚间跑步"}"#)
+        let blocked = await call("update_workout_session", #"{"sessionId":"\#(second.id)","action":"start"}"#)
+        #expect(started.succeeded && third.succeeded && renamed.succeeded && !blocked.succeeded)
+        #expect(first.status == .inProgress && first.title == "晨练")
+        #expect(second.status == .planned && second.title == "晚间跑步")
+        #expect(try context.fetchCount(FetchDescriptor<WorkoutSession>()) == 3)
+
+        let item = try #require(first.plannedItems.first)
+        for index in 1...51 {
+            context.insert(WorkoutSetLog(performedAt: day, equipmentKey: item.equipmentKey, equipmentNameSnapshot: item.equipmentName,
+                                         categoryKeySnapshot: item.categoryKey, setIndex: index, weight: 20, reps: 8,
+                                         sessionId: first.id, sessionItemId: item.id))
+        }
+        try context.save()
+        let finished = await call("update_workout_session", #"{"sessionId":"\#(first.id)","action":"finish"}"#)
+        let next = await call("update_workout_session", #"{"sessionId":"\#(second.id)","action":"start"}"#)
+        #expect(finished.succeeded && next.succeeded && first.status == .completed && second.status == .inProgress)
+        let read = await call("get_workouts", #"{"id":"\#(first.id)"}"#)
+        let result = try #require(JSONSerialization.jsonObject(with: Data(read.resultJSON.utf8)) as? [String: Any])
+        #expect((result["logs"] as? [[String: Any]])?.count == 51)
+        #expect(!read.resultJSON.contains(second.id.uuidString))
+        let request = await call("delete_workout_record", #"{"kind":"session","id":"\#(second.id)"}"#)
+        let confirmation = try #require(request.pendingDelete)
+        _ = await NornirAIToolExecutor.executeConfirmedDelete(confirmation, in: context)
+        let remaining = try context.fetch(FetchDescriptor<WorkoutSession>())
+        #expect(remaining.count == 2 && remaining.contains { $0.id == first.id })
+        #expect(try context.fetchCount(FetchDescriptor<WorkoutSetLog>()) == 51)
+    }
+
+    @Test("训练助手保留进行中场次的组和动作关联，完成后拒绝跨单位改组")
+    @MainActor
+    func testAssistantProtectsWorkoutProgressAndUnits() async throws {
+        let container = NornirModelContainer.makePreviewContainer()
+        let context = container.mainContext
+        EquipmentCatalogService.seedIfNeeded(in: context)
+        let day = try #require(DayKeyFormatter.date(from: "2026-12-29"))
+        let item = WorkoutSessionItem(
+            equipmentKey: "eq-chest-press-machine", equipmentName: "坐姿推胸机", categoryKey: "cat-chest",
+            phaseRaw: WorkoutPhase.strength.rawValue, unit: "kg", rows: [WorkoutSessionRow(weight: 20, reps: 10)]
+        )
+        let session = WorkoutSession(dayKey: "2026-12-29", title: "胸部", templateKey: "chest", status: .inProgress, plannedItems: [item])
+        let log = WorkoutSetLog(
+            performedAt: day, equipmentKey: item.equipmentKey, equipmentNameSnapshot: item.equipmentName,
+            categoryKeySnapshot: item.categoryKey, weight: 20, reps: 10, isPR: true, sessionId: session.id, sessionItemId: item.id
+        )
+        context.insert(session)
+        context.insert(log)
+        try context.save()
+
+        func run(_ tool: String, _ fields: String) async -> AssistantToolExecutionOutcome {
+            await NornirAIToolExecutor.execute(
+                toolName: tool, argumentsJSON: #"{"sessionId":"\#(session.id)",\#(fields)}"#,
+                in: context, scope: AIAssistantDataScope(allowTrain: true, allowBody: false, allowMeals: false, allowSpend: false),
+                selectedDate: day
+            )
+        }
+        let exercises = #""exercises":[{"equipment":"坐姿推胸","work":{"unit":"lb","sets":[{"weight":45,"reps":8}]}}]"#
+        for (tool, fields) in [
+            ("log_completed_workout", #""day":"2026-12-29",\#(exercises)"#),
+            ("save_workout_plan_task", #""title":"替换","day":"2026-12-29",\#(exercises)"#),
+            ("save_workout_plan_task", #""title":"改期","day":"2026-12-30""#),
+            ("update_workout_session", #""action":"edit",\#(exercises)"#)
+        ] {
+            let result = await run(tool, fields)
+            #expect(!result.succeeded && result.resultJSON.contains("session_has_logs"))
+        }
+        #expect(session.status == .inProgress && session.title == "胸部" && session.dayKey == log.dayKey)
+        let renamed = await run("save_workout_plan_task", #""title":"推胸","day":"2026-12-29""#)
+        #expect(renamed.succeeded && session.title == "推胸" && session.templateKey == "chest")
+        let finished = await run("update_workout_session", #""action":"finish""#)
+        #expect(finished.succeeded && session.status == .completed)
+        let edit = await run("update_workout_session", #""action":"edit","logId":"\#(log.id)",\#(exercises)"#)
+        #expect(!edit.succeeded && edit.resultJSON.contains("unit_mismatch"))
+        #expect(log.weight == 20 && log.reps == 10 && log.unit == "kg" && log.isPR)
+        #expect(session.plannedItems == [item] && log.sessionItemId == item.id)
+        #expect(try context.fetchCount(FetchDescriptor<WorkoutSetLog>()) == 1)
+    }
+
     @Test("AI tool log_completed_workout saves 60m chest+treadmill atomically, supports undo, and gates deletes on confirmation")
     @MainActor
     func testAIAssistantEndToEndReadWriteAndSafetyGates() async throws {
@@ -577,6 +859,35 @@ struct NornirCoreTests {
         #expect(editedLogs.count == 5)
         #expect(editedLogs.reduce(0.0) { $0 + $1.volumeInKg } == 2200.0)
         #expect((try context.fetch(FetchDescriptor<WorkoutSession>()))[0].durationSeconds == 3300)
+
+        let second = try #require(editedLogs.first { $0.phase == .strength && $0.setIndex == 2 })
+        let group = await NornirAIToolExecutor.execute(
+            toolName: "get_workouts", argumentsJSON: #"{"id":"\#(second.id)"}"#,
+            in: context, scope: fullScope, selectedDate: targetDate
+        )
+        #expect(group.resultJSON.contains(second.id.uuidString))
+        let item = try #require(second.sessionItemId)
+        #expect(group.resultJSON.contains(item.uuidString))
+        let plan = await NornirAIToolExecutor.execute(
+            toolName: "get_workouts", argumentsJSON: #"{"id":"\#(item)"}"#,
+            in: context, scope: fullScope, selectedDate: targetDate
+        )
+        let detail = try #require(JSONSerialization.jsonObject(with: Data(plan.resultJSON.utf8)) as? [String: Any])
+        let session = try #require((detail["sessions"] as? [[String: Any]])?.first)
+        let items = try #require(session["items"] as? [[String: Any]])
+        #expect(items.count == 1 && items.first?["unit"] as? String == "kg")
+        let rows = try #require(items.first?["rows"] as? [[String: Any]])
+        #expect(rows.count == 4 && rows.first?["weight"] as? Double == 55 && rows.first?["reps"] as? Int == 10)
+        let singleEdit = await NornirAIToolExecutor.execute(
+            toolName: "update_workout_session",
+            argumentsJSON: """
+            {"sessionId":"\(sid)","action":"edit","logId":"\(second.id)","exercises":[{"equipment":"坐姿推胸","work":{"sets":[{"weight":60,"reps":8}]}}]}
+            """,
+            in: context, scope: fullScope, selectedDate: targetDate
+        )
+        #expect(singleEdit.succeeded && second.weight == 60 && second.reps == 8)
+        #expect(editedLogs.filter { $0.weight == 55 }.count == 3)
+        #expect(sessions[0].plannedItems.first?.rows.count == 4)
 
         // 3. Delete tool MUST NEVER delete immediately; it returns a PendingDeleteConfirmation
         let deleteArgs = """
@@ -671,6 +982,89 @@ struct NornirCoreTests {
             #expect(receipt.contains("删除"))
             #expect((try context.fetch(FetchDescriptor<GymEquipment>())).first { $0.remoteKey == createdEq?.remoteKey } == nil)
         }
+    }
+
+    @Test("失效模板和不存在的日期不能覆盖周计划或新增模板")
+    @MainActor
+    func testAssistantRejectsStalePlans() async throws {
+        let container = NornirModelContainer.makePreviewContainer()
+        let context = container.mainContext
+        let scope = AIAssistantDataScope(allowTrain: true, allowBody: false, allowMeals: false, allowSpend: false)
+        let day = DayKeyFormatter.date(from: "2026-12-14")!
+        func call(_ name: String, _ args: String) async -> AssistantToolExecutionOutcome {
+            await NornirAIToolExecutor.execute(toolName: name, argumentsJSON: args, in: context, scope: scope, selectedDate: day)
+        }
+        let initial = await call("set_weekly_plan", #"{"weekStart":"2026-12-14","scope":"thisWeek","days":[{"weekday":1,"action":"rest"}]}"#)
+        #expect(initial.succeeded)
+        let badDate = await call("set_weekly_plan", #"{"weekStart":"2026-02-31","scope":"thisWeek","days":[{"weekday":1,"action":"clear"}]}"#)
+        let missing = await call("set_weekly_plan", #"{"weekStart":"2026-12-14","scope":"thisWeek","days":[{"weekday":1,"action":"clear"},{"weekday":2,"action":"workout","templateKey":"gone"}]}"#)
+        #expect(!badDate.succeeded && !missing.succeeded)
+        let entries = try context.fetch(FetchDescriptor<WeeklyPlanEntry>())
+        #expect(entries.count == 1 && entries.first?.isRestDay == true)
+        let count = try context.fetchCount(FetchDescriptor<WorkoutTemplate>())
+        let edit = await call("create_template", #"{"templateKey":"gone","name":"肩部","exercises":[{"equipment":"哑铃侧平举","work":{"sets":[{"weight":10,"reps":12}]}}]}"#)
+        #expect(!edit.succeeded)
+        #expect(try context.fetchCount(FetchDescriptor<WorkoutTemplate>()) == count)
+    }
+
+    @Test("Assistant edits by original ID and preserves unrelated data, refuses stale IDs and confirms deletes")
+    @MainActor
+    func testAssistantRecordEdits() async throws {
+        let container = NornirModelContainer.makePreviewContainer()
+        let context = container.mainContext
+        let scope = AIAssistantDataScope(allowTrain: true, allowBody: true, allowMeals: true, allowSpend: true)
+        let day = DayKeyFormatter.date(from: "2026-12-20")!
+        func call(_ tool: String, _ args: String) async -> AssistantToolExecutionOutcome {
+            await NornirAIToolExecutor.execute(toolName: tool, argumentsJSON: args, in: context, scope: scope, selectedDate: day)
+        }
+        let time = day.addingTimeInterval(-13729)
+        let body = BodyMetricRecord(recordedAt: time, weightKg: 61, bodyFatPercent: 16, estimationMethod: .aiPhoto,
+                                    note: "晚间", waistCm: 73, syncedToHealthKit: true, photoData: Data([1, 2]))
+        context.insert(body)
+        try context.save()
+        let created = await call("log_body_metric", #"{"recordedAt":"2026-12-20","weightKg":65}"#)
+        #expect(created.actionCard?.undoPayload != nil)
+        let id = body.id.uuidString
+        let target = #"{"id":"\#(id)"}"#
+        let query = await call("get_body_metrics", target)
+        let result = try #require(JSONSerialization.jsonObject(with: Data(query.resultJSON.utf8)) as? [String: Any])
+        #expect(result["count"] as? Int == 1)
+        #expect(result["latestWeightId"] as? String == body.id.uuidString)
+        let edit = await call("log_body_metric", #"{"id":"\#(body.id)","weightKg":62.35}"#)
+        #expect(edit.succeeded && edit.actionCard?.undoPayload == nil)
+        #expect(body.weightKg == 62.35 && body.recordedAt == time && !body.syncedToHealthKit)
+        #expect(body.note == "晚间" && body.bodyFatPercent == 16 && body.waistCm == 73)
+        #expect(body.photoData == Data([1, 2]) && body.estimationMethod == .aiPhoto)
+        let locked = await call("log_body_metric", #"{"id":"\#(body.id)","bodyFatPercent":20,"weightKg":67}"#)
+        #expect(!locked.succeeded && body.weightKg == 62.35 && body.bodyFatPercent == 16)
+        let invalidTime = await call("log_body_metric", #"{"id":"\#(id)","recordedAt":"2026-02-31","weightKg":71}"#)
+        #expect(!invalidTime.succeeded && body.weightKg == 62.35 && body.recordedAt == time)
+        let dayOnly = await call("log_body_metric", #"{"id":"\#(id)","recordedAt":"\#(body.dayKey)","note":"修改后"}"#)
+        #expect(dayOnly.succeeded && body.recordedAt == time && body.note == "修改后")
+        let request = await call("delete_body_metric", target)
+        let confirmation = try #require(request.pendingDelete)
+        #expect(try context.fetchCount(FetchDescriptor<BodyMetricRecord>()) == 2)
+        _ = await NornirAIToolExecutor.executeConfirmedDelete(confirmation, in: context)
+        let stale = await call("log_body_metric", #"{"id":"\#(id)","weightKg":72}"#)
+        #expect(!stale.succeeded)
+        #expect(try context.fetchCount(FetchDescriptor<BodyMetricRecord>()) == 1)
+
+        let meal = MealRecord(occurredAt: time, mealType: .dinner, title: "牛排", baseCalories: 330, baseProtein: 30, portionMultiplier: 1.5)
+        meal.syncedToHealthKit = true
+        context.insert(meal)
+        try context.save()
+        let changeMeal = await call("log_meal", #"{"id":"\#(meal.id)","title":"菲力"}"#)
+        #expect(changeMeal.succeeded && meal.title == "菲力" && meal.mealType == .dinner)
+        #expect(meal.occurredAt == time && meal.effectiveCalories == 495 && meal.effectiveProtein == 45)
+        #expect(meal.syncedToHealthKit)
+        let changePortion = await call("log_meal", #"{"id":"\#(meal.id)","portionMultiplier":2}"#)
+        #expect(changePortion.succeeded && !meal.syncedToHealthKit && meal.effectiveCalories == 660)
+        let expense = await call("log_expense", #"{"occurredAt":"2026-12-20","amountFen":5000,"merchant":"A","isIncome":false,"category":"fitness","note":"年卡"}"#)
+        #expect(expense.succeeded)
+        let bill = try #require(context.fetch(FetchDescriptor<ExpenseRecord>()).first)
+        let changeBill = await call("log_expense", #"{"id":"\#(bill.id)","amountFen":5500}"#)
+        #expect(changeBill.succeeded && changeBill.actionCard?.footerNote == nil)
+        #expect(bill.amount == 55 && bill.merchant == "A" && bill.note == "年卡" && bill.category == .fitness)
     }
 
     @Test("AI vision lenient JSON parsing, visionModelName routing, and safe history window")
@@ -931,27 +1325,27 @@ struct NornirCoreTests {
         #expect(plannedAtLunch.pose == .hungry)
 
         // Start workout -> active workout takes priority even during lunch window!
-        let started = NornirWidgetStore.applyStartPlannedWorkout(now: now, in: testDefaults, reloadWidgets: false)
+        let started = NornirWidgetStore.applyStartPlannedWorkout(sessionId: snap.sessionId, now: now, in: testDefaults, reloadWidgets: false)
         #expect(started.workoutMode == .inProgress)
         let activeState = NornirWidgetDisplayState.resolve(snapshot: started, at: now, calendar: cal)
         #expect(activeState.kind == .workoutActive)
 
         // Tap +1 set -> increments sets, computes volume, auto-starts 90s rest
-        let afterSet1 = NornirWidgetStore.applyCompleteNextSet(now: now.addingTimeInterval(1), in: testDefaults, reloadWidgets: false)
+        let afterSet1 = NornirWidgetStore.applyCompleteNextSet(sessionId: snap.sessionId, now: now.addingTimeInterval(1), in: testDefaults, reloadWidgets: false)
         #expect(afterSet1.completedPlannedSets == 1)
         #expect(afterSet1.todayTotalVolumeKg == 600)
         #expect(afterSet1.restEndsAt != nil)
 
         // Rapid double-tap within 200ms is debounced (still 1 set!)
-        let debounced = NornirWidgetStore.applyCompleteNextSet(now: now.addingTimeInterval(1.2), in: testDefaults, reloadWidgets: false)
+        let debounced = NornirWidgetStore.applyCompleteNextSet(sessionId: snap.sessionId, now: now.addingTimeInterval(1.2), in: testDefaults, reloadWidgets: false)
         #expect(debounced.completedPlannedSets == 1)
 
         // Extend rest +30s
-        let extended = NornirWidgetStore.applyExtendRest(addedSeconds: 30, now: now.addingTimeInterval(2), in: testDefaults, reloadWidgets: false)
+        let extended = NornirWidgetStore.applyExtendRest(addedSeconds: 30, sessionId: snap.sessionId, now: now.addingTimeInterval(2), in: testDefaults, reloadWidgets: false)
         #expect(extended.restEndsAt!.timeIntervalSince(afterSet1.restEndsAt!) >= 29)
 
         // Skip rest
-        let skipped = NornirWidgetStore.applySkipRest(now: now.addingTimeInterval(3), in: testDefaults, reloadWidgets: false)
+        let skipped = NornirWidgetStore.applySkipRest(sessionId: snap.sessionId, now: now.addingTimeInterval(3), in: testDefaults, reloadWidgets: false)
         #expect(skipped.restEndsAt == nil)
         #expect(NornirWidgetStore.loadPendingActions(from: testDefaults).count == 4)
     }
@@ -1401,5 +1795,42 @@ struct NornirCoreTests {
         #expect(jpBank != nil)
         #expect(jpBank?.amount == 1280.0)
         #expect(jpBank?.isIncome == false)
+    }
+
+    @Test("Workout deletion checks the exact target and leaves the source template intact")
+    @MainActor
+    func testAssistantDeleteLastWorkoutItem() async throws {
+        let container = NornirModelContainer.makePreviewContainer()
+        let context = container.mainContext
+        let template = WorkoutTemplate(name: "上肢")
+        let item = WorkoutSessionItem(
+            equipmentKey: "press", equipmentName: "推胸", categoryKey: "cat-chest",
+            phaseRaw: "strength", unit: "kg", rows: [WorkoutSessionRow(weight: 20, reps: 10)]
+        )
+        let session = WorkoutSession(dayKey: "2026-12-29", title: template.name,
+                                     templateKey: template.remoteKey, plannedItems: [item])
+        context.insert(template)
+        context.insert(session)
+        try context.save()
+
+        func request(_ kind: String, _ id: UUID) async -> AssistantToolExecutionOutcome {
+            await NornirAIToolExecutor.execute(
+                toolName: "delete_workout_record", argumentsJSON: #"{"kind":"\#(kind)","id":"\#(id)"}"#,
+                in: context, scope: AIAssistantDataScope(allowTrain: true, allowBody: false, allowMeals: false, allowSpend: false),
+                selectedDate: Date()
+            )
+        }
+        let wrongItem = await request("item", session.id)
+        let wrongSet = await request("set", item.id)
+        #expect(!wrongItem.succeeded && wrongItem.pendingDelete == nil)
+        #expect(!wrongSet.succeeded && wrongSet.pendingDelete == nil)
+        let valid = await request("item", item.id)
+        let confirmation = try #require(valid.pendingDelete)
+        #expect(confirmation.title.contains(item.equipmentName) && confirmation.detail.contains(session.dayKey))
+        #expect(session.plannedItems.count == 1 && session.templateKey == template.remoteKey)
+        _ = await NornirAIToolExecutor.executeConfirmedDelete(confirmation, in: context)
+        #expect(session.plannedItems.isEmpty && session.templateKey == nil)
+        let templates = try context.fetch(FetchDescriptor<WorkoutTemplate>())
+        #expect(templates.contains { $0.id == template.id })
     }
 }

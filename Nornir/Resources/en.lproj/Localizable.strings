@@ -374,6 +374,9 @@
 "记体重" = "Log Weight";
 "记录今日体重" = "Log Today's Weight";
 "记录体重" = "Log Weight";
+"编辑体重" = "Edit Weight";
+"体脂率请填 4–60 或留空" = "Enter a body fat percentage from 4 to 60 or leave it blank.";
+"修改不会替换 Apple 健康中的原记录。" = "Edits won’t replace the original entry in Apple Health.";
 "记录力量" = "Log Strength";
 "记录拉伸" = "Log Stretch";
 "记录有氧" = "Log Cardio";

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MonitorWeight
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
@@ -44,7 +45,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -53,10 +53,8 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,12 +85,15 @@ import coil.compose.AsyncImage
 import com.nornir.app.NornirApplication
 import com.nornir.app.data.local.BodyFatEstimationMethod
 import com.nornir.app.data.local.BodyMetricRecordEntity
+import com.nornir.app.data.local.BodyMetricRecordEntity.Companion.weightText
 import com.nornir.app.data.local.BodySex
 import com.nornir.app.data.local.WorkoutSetLogEntity
 import com.nornir.app.data.prefs.NornirConfig
 import com.nornir.app.domain.BodyCompositionAdvisor
 import com.nornir.app.domain.BodyTrendPoint
 import com.nornir.app.domain.DayKeyFormatter
+import com.nornir.app.domain.tr
+import com.nornir.app.domain.trPick
 import com.nornir.app.ui.theme.NornirCard
 import com.nornir.app.ui.theme.NornirColors
 import com.nornir.app.ui.theme.NornirEmptyState
@@ -125,6 +126,7 @@ fun BodyMetricsSection(
     config: NornirConfig,
     onToggleWeightUnit: () -> Unit,
     onOpenLogWeight: () -> Unit,
+    onEditWeight: (BodyMetricRecordEntity) -> Unit,
     onOpenBodyFatEstimator: () -> Unit,
     onOpenProfileGoal: () -> Unit,
     onSelectRecordDetail: (BodyMetricRecordEntity) -> Unit
@@ -134,6 +136,7 @@ fun BodyMetricsSection(
     var chartRange by remember { mutableStateOf(BodyChartRange.MONTH) }
     var showMovingAverage by remember { mutableStateOf(true) }
     var selectedPointIdx by remember { mutableStateOf<Int?>(null) }
+    var showAllRecords by remember { mutableStateOf(false) }
 
     val weightRecords = remember(allRecords) { allRecords.filter { it.hasWeight } }
     val bodyFatRecords = remember(allRecords) { allRecords.filter { it.hasBodyFat } }
@@ -142,7 +145,7 @@ fun BodyMetricsSection(
     val latestBF = bodyFatRecords.firstOrNull()
 
     val isJin = config.bodyWeightUnit == "jin"
-    val unitSuffix = if (isJin) "斤" else "kg"
+    val unitSuffix = if (isJin) trPick("斤", "斤", "jin", "斤") else "kg"
     val scaleFactor = if (isJin) 2.0 else 1.0
 
     val allPoints = remember(allRecords, chartMetric, scaleFactor) {
@@ -177,7 +180,7 @@ fun BodyMetricsSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "身体记录",
+                        text = tr("身体记录"),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -193,7 +196,7 @@ fun BodyMetricsSection(
                             }
                     ) {
                         Text(
-                            text = if (isJin) "单位：斤" else "单位：kg",
+                            text = "${tr("单位")} · $unitSuffix",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = NornirColors.TrainAccent,
@@ -204,12 +207,12 @@ fun BodyMetricsSection(
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "从第一次称重开始",
+                        text = trPick("从第一次称重开始", "從第一次量體重開始", "Log your first weigh-in", "最初の体重を記録"),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "记录体重与体脂变化，自动生成 7 日平滑趋势线。",
+                        text = trPick("记录体重与体脂变化，自动生成 7 日平滑趋势线。", "記錄體重與體脂，查看 7 日平均趨勢。", "Track weight and body fat with a 7-day moving average.", "体重と体脂肪を記録して、7日間の移動平均を確認できます。"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -223,7 +226,7 @@ fun BodyMetricsSection(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("记体重", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(tr("记体重"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 }
 
                 TextButton(
@@ -232,7 +235,7 @@ fun BodyMetricsSection(
                 ) {
                     Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp), tint = NornirColors.TrainAccent)
                     Spacer(Modifier.width(6.dp))
-                    Text("估体脂（AI 拍照 / 九宫格 / 围度）", color = NornirColors.TrainAccent, fontWeight = FontWeight.Medium)
+                    Text(trPick("估体脂（AI 拍照 / 九宫格 / 围度）", "估體脂（AI 拍照 / 對照圖 / 圍度）", "Estimate body fat", "体脂肪率を推定"), color = NornirColors.TrainAccent, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -248,7 +251,7 @@ fun BodyMetricsSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "身体概览",
+                        text = tr("身体概览"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -265,7 +268,7 @@ fun BodyMetricsSection(
                             }
                     ) {
                         Text(
-                            text = if (isJin) "单位：斤" else "单位：kg",
+                            text = "${tr("单位")} · $unitSuffix",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = NornirColors.TrainAccent,
@@ -288,19 +291,26 @@ fun BodyMetricsSection(
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                            .clickable { onOpenLogWeight() }
+                            .clickable(onClickLabel = if (latestW == null) tr("记体重") else tr("编辑体重")) {
+                                if (latestW == null) onOpenLogWeight() else onEditWeight(latestW)
+                            }
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            "最新体重",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                tr("最新体重"),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (latestW != null) {
+                                Icon(Icons.Rounded.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                            }
+                        }
                         Row(verticalAlignment = Alignment.Bottom) {
                             if (latestW != null) {
                                 Text(
-                                    text = String.format(Locale.US, "%.1f", latestW.displayWeight(config.bodyWeightUnit)),
+                                    text = weightText(latestW.displayWeight(config.bodyWeightUnit)),
                                     style = MaterialTheme.typography.headlineMedium.tabular(),
                                     fontWeight = FontWeight.Bold
                                 )
@@ -313,7 +323,7 @@ fun BodyMetricsSection(
                                 )
                             } else {
                                 Text(
-                                    text = "未记录",
+                                    text = trPick("未记录", "未記錄", "No entry", "未記録"),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -328,16 +338,18 @@ fun BodyMetricsSection(
                                 else -> NornirColors.Amber
                             }
                             Text(
-                                text = String.format(Locale.US, "较上次 %s%.1f %s", sign, weightDelta, unitSuffix),
+                                text = trPick("较上次 $sign${weightText(weightDelta)} $unitSuffix", "較上次 $sign${weightText(weightDelta)} $unitSuffix", "$sign${weightText(weightDelta)} $unitSuffix vs last", "前回比 $sign${weightText(weightDelta)} $unitSuffix"),
                                 style = MaterialTheme.typography.labelSmall.tabular(),
                                 fontWeight = FontWeight.SemiBold,
                                 color = deltaColor
                             )
+                        } else if (latestW != null) {
+                            Text(latestW.dayKey, style = MaterialTheme.typography.labelSmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
                             val prompt = if (selectedDate == LocalDate.now()) {
-                                "点击记今日体重"
+                                trPick("点击记今日体重", "點選記錄今日體重", "Log today’s weight", "今日の体重を記録")
                             } else {
-                                "点击记 ${DayKeyFormatter.shortDateTitle(selectedDate)} 体重"
+                                trPick("点击记 ${DayKeyFormatter.shortDateTitle(selectedDate)} 体重", "記錄 ${DayKeyFormatter.shortDateTitle(selectedDate)} 體重", "Log weight · ${DayKeyFormatter.shortDateTitle(selectedDate)}", "${DayKeyFormatter.shortDateTitle(selectedDate)} の体重を記録")
                             }
                             Text(
                                 text = prompt,
@@ -361,7 +373,7 @@ fun BodyMetricsSection(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            "估算体脂率",
+                            trPick("估算体脂率", "估算體脂率", "Body fat", "推定体脂肪率"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -381,7 +393,7 @@ fun BodyMetricsSection(
                                 )
                             } else {
                                 Text(
-                                    text = "去测体脂",
+                                    text = trPick("去测体脂", "估算體脂", "Estimate", "推定する"),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = NornirColors.Sky
@@ -391,7 +403,7 @@ fun BodyMetricsSection(
                         Text(
                             text = latestBF?.bodyFatTierTitle?.takeIf { it.isNotBlank() }
                                 ?: matchedTier?.title
-                                ?: "拍照 AI / 九宫格对照",
+                                ?: trPick("拍照 AI / 九宫格对照", "AI 拍照 / 對照圖", "Photo or chart", "写真・比較表"),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = matchedTier?.let { NornirColors.categoryColor(it.colorToken) }
@@ -419,7 +431,12 @@ fun BodyMetricsSection(
                                 Text(String.format(Locale.US, "%.1f", bmiVal), style = MaterialTheme.typography.labelMedium.tabular(), fontWeight = FontWeight.Bold)
                                 Surface(color = NornirColors.TrainAccent.copy(alpha = 0.12f), shape = CircleShape) {
                                     Text(
-                                        BodyCompositionAdvisor.bmiStatusText(bmiVal),
+                                        when (val status = BodyCompositionAdvisor.bmiStatusText(bmiVal)) {
+                                            "偏瘦" -> trPick(status, status, "Low", "低め")
+                                            "正常" -> trPick(status, status, "Normal", "標準")
+                                            "偏重" -> trPick(status, status, "Elevated", "やや高め")
+                                            else -> trPick(status, status, "High", "高め")
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = NornirColors.TrainAccent,
@@ -430,13 +447,13 @@ fun BodyMetricsSection(
                         }
                         Spacer(Modifier.weight(1f))
                         if (config.targetWeightKg > 0.0) {
-                            val targetDisp = config.targetWeightKg * scaleFactor
+                            val target = "${trPick("目标", "目標", "Goal", "目標")} ${weightText(config.targetWeightKg * scaleFactor)} $unitSuffix"
                             val goalText = if (latestW != null) {
                                 val diff = (latestW.weightKg - config.targetWeightKg) * scaleFactor
-                                if (abs(diff) < 0.1) "已达目标"
-                                else String.format(Locale.US, "目标 %.1f%s · 差 %.1f", targetDisp, unitSuffix, abs(diff))
+                                if (abs(diff) < 0.1) trPick("已达目标", "已達目標", "Goal met", "目標達成")
+                                else "$target · ${trPick("差", "差", "Δ", "差")} ${weightText(abs(diff))}"
                             } else {
-                                String.format(Locale.US, "目标 %.1f %s", targetDisp, unitSuffix)
+                                target
                             }
                             Text(
                                 text = goalText,
@@ -456,7 +473,7 @@ fun BodyMetricsSection(
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("记体重", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(tr("记体重"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     }
                     TextButton(
                         onClick = onOpenBodyFatEstimator,
@@ -464,7 +481,7 @@ fun BodyMetricsSection(
                     ) {
                         Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp), tint = NornirColors.TrainAccent)
                         Spacer(Modifier.width(6.dp))
-                        Text("估体脂", color = NornirColors.TrainAccent, fontWeight = FontWeight.Medium)
+                        Text(tr("估体脂"), color = NornirColors.TrainAccent, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -490,7 +507,7 @@ fun BodyMetricsSection(
                                 shape = SegmentedButtonDefaults.itemShape(idx, BodyChartMetric.entries.size),
                                 icon = {}
                             ) {
-                                Text(metric.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                Text(tr(metric.title), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -516,7 +533,7 @@ fun BodyMetricsSection(
                                             CircleShape
                                         )
                                 )
-                                Text("7日均线", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                                Text(tr("7日均线"), style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -541,7 +558,8 @@ fun BodyMetricsSection(
                                 }
                         ) {
                             Text(
-                                text = range.title,
+                                text = if (range.days == null) tr(range.title)
+                                else trPick(range.title, range.title, "${range.days}D", "${range.days}日"),
                                 style = MaterialTheme.typography.labelMedium.tabular(),
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -555,6 +573,7 @@ fun BodyMetricsSection(
                 }
 
                 val chartUnit = if (chartMetric == BodyChartMetric.WEIGHT) unitSuffix else "%"
+                fun chartText(value: Double) = if (chartMetric == BodyChartMetric.WEIGHT) weightText(value) else String.format(Locale.US, "%.1f", value)
                 if (activePoint != null) {
                     Column {
                         Text(
@@ -563,14 +582,8 @@ fun BodyMetricsSection(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = String.format(
-                                Locale.US,
-                                "%.1f %s" + if (showMovingAverage && visiblePoints.size >= 2) " · 7日均线 %.1f%s" else "",
-                                activePoint.value,
-                                chartUnit,
-                                activePoint.movingAverage,
-                                chartUnit
-                            ),
+                            text = "${chartText(activePoint.value)} $chartUnit" +
+                                if (showMovingAverage && visiblePoints.size >= 2) " · ${tr("7日均线")} ${chartText(activePoint.movingAverage)}$chartUnit" else "",
                             style = MaterialTheme.typography.titleSmall.tabular(),
                             fontWeight = FontWeight.Bold,
                             color = chartAccent
@@ -583,20 +596,12 @@ fun BodyMetricsSection(
                     val sign = if (diff > 0) "+" else ""
                     Column {
                         Text(
-                            "${chartRange.title}变化（共 ${visiblePoints.size} 次）",
+                            trPick("${chartRange.title}变化（共 ${visiblePoints.size} 次）", "${chartRange.title}變化（共 ${visiblePoints.size} 次）", "Change · ${visiblePoints.size} entries", "変化 · ${visiblePoints.size} 件"),
                             style = MaterialTheme.typography.labelSmall.tabular(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = String.format(
-                                Locale.US,
-                                "%s%.1f %s · 均值 %.1f%s",
-                                sign,
-                                diff,
-                                chartUnit,
-                                last.movingAverage,
-                                chartUnit
-                            ),
+                            text = "$sign${chartText(diff)} $chartUnit · ${trPick("均值", "平均", "Avg", "平均")} ${chartText(last.movingAverage)}$chartUnit",
                             style = MaterialTheme.typography.titleSmall.tabular(),
                             fontWeight = FontWeight.Bold,
                             color = if (diff <= 0) NornirColors.TrainAccent else NornirColors.Amber
@@ -607,7 +612,7 @@ fun BodyMetricsSection(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(only.dayKey, style = MaterialTheme.typography.labelSmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
-                            String.format(Locale.US, "%.1f %s", only.value, chartUnit),
+                            "${chartText(only.value)} $chartUnit",
                             style = MaterialTheme.typography.titleSmall.tabular(),
                             fontWeight = FontWeight.Bold,
                             color = chartAccent
@@ -623,8 +628,11 @@ fun BodyMetricsSection(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (allPoints.isNotEmpty()) "此时间段暂无${chartMetric.title}记录"
-                            else if (chartMetric == BodyChartMetric.WEIGHT) "尚未记录体重" else "尚未记录体脂率",
+                            text = if (allPoints.isNotEmpty()) {
+                                trPick("此时间段暂无${chartMetric.title}记录", "此時段暫無紀錄", "No entries in this period", "この期間に記録がありません")
+                            } else {
+                                trPick("尚未记录${chartMetric.title}", "尚未記錄${tr(chartMetric.title)}", "No entries yet", "記録がありません")
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
@@ -641,8 +649,8 @@ fun BodyMetricsSection(
                             }
                         ) {
                             Text(
-                                if (allPoints.isNotEmpty() && chartRange != BodyChartRange.ALL) "查看全部"
-                                else if (chartMetric == BodyChartMetric.WEIGHT) "去记录" else "去估算",
+                                if (allPoints.isNotEmpty() && chartRange != BodyChartRange.ALL) tr("查看全部")
+                                else if (chartMetric == BodyChartMetric.WEIGHT) tr("记体重") else tr("估体脂"),
                                 color = chartAccent,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -660,7 +668,7 @@ fun BodyMetricsSection(
                         onSelectIndex = { selectedPointIdx = it }
                     )
                     Text(
-                        "按住左右滑动折线可查看每一天具体数值",
+                        trPick("按住左右滑动折线可查看每一天具体数值", "按住左右滑動查看每日數值", "Drag across the chart to see daily values.", "グラフをドラッグすると毎日の値を確認できます。"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
                     )
@@ -675,11 +683,11 @@ fun BodyMetricsSection(
                 .padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("近期身体记录", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(tr("近期身体记录"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
             if (allRecords.isNotEmpty()) {
                 Text(
-                    "共 ${allRecords.size} 条",
+                    trPick("共 ${allRecords.size} 条", "共 ${allRecords.size} 筆", "${allRecords.size} entries", "${allRecords.size} 件"),
                     style = MaterialTheme.typography.labelMedium.tabular(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -692,13 +700,14 @@ fun BodyMetricsSection(
                 tint = NornirColors.TrainAccent,
                 title = "开始记录你的体重与体脂变化",
                 subtitle = "记录每日体重自动生成 7 日趋势折线，配合拍照估脂直观追踪减脂/增肌成效。",
-                actionTitle = "记录今日体重",
+                actionTitle = tr("记录今日体重"),
                 onAction = onOpenLogWeight
             )
         } else {
             NornirCard(contentPadding = PaddingValues(14.dp)) {
                 Column {
-                    allRecords.take(25).forEachIndexed { idx, record ->
+                    val history = if (showAllRecords) allRecords else allRecords.take(25)
+                    history.forEachIndexed { idx, record ->
                         if (idx > 0) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(vertical = 8.dp),
@@ -716,7 +725,7 @@ fun BodyMetricsSection(
                             if (photoFile != null) {
                                 AsyncImage(
                                     model = photoFile,
-                                    contentDescription = "体态记录照片",
+                                    contentDescription = trPick("体态记录照片", "體態記錄照片", "Body photo", "体型写真"),
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .size(44.dp)
@@ -743,14 +752,14 @@ fun BodyMetricsSection(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (record.hasWeight) {
                                         Text(
-                                            record.formattedWeight(config.bodyWeightUnit),
+                                            "${weightText(record.displayWeight(config.bodyWeightUnit))} $unitSuffix",
                                             style = MaterialTheme.typography.titleSmall.tabular(),
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
                                     if (record.hasBodyFat) {
                                         Text(
-                                            "体脂 ${record.formattedBodyFat}",
+                                            "${tr("体脂")} ${record.formattedBodyFat}",
                                             style = MaterialTheme.typography.titleSmall.tabular(),
                                             fontWeight = FontWeight.SemiBold,
                                             color = NornirColors.Sky
@@ -759,7 +768,7 @@ fun BodyMetricsSection(
                                 }
                                 Text(
                                     text = buildString {
-                                        append(record.dayKey)
+                                        append(record.dayKey).append(" ").append(DayKeyFormatter.timeString(record.recordedAt))
                                         if (record.bodyFatTierTitle.isNotBlank()) append(" · ${record.bodyFatTierTitle}")
                                         else if (record.note.isNotBlank()) append(" · ${record.note}")
                                     },
@@ -789,6 +798,11 @@ fun BodyMetricsSection(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                 modifier = Modifier.size(18.dp)
                             )
+                        }
+                    }
+                    if (allRecords.size > 25) {
+                        TextButton(onClick = { showAllRecords = !showAllRecords }, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (showAllRecords) tr("收起") else tr("查看全部"))
                         }
                     }
                 }
@@ -1001,11 +1015,43 @@ fun InteractiveTrendLineChart(
 
 // MARK: - Quick Log Weight Modal Sheet
 
+internal fun parseWeightKg(text: String, isJin: Boolean): Double? {
+    val decimal = text.trim().replace(',', '.')
+    if (decimal.any { it !in '0'..'9' && it != '.' }) return null
+    val value = decimal.toDoubleOrNull() ?: return null
+    val kg = if (isJin) value / 2.0 else value
+    val roundedKg = round(kg * 100.0) / 100.0
+    return roundedKg.takeIf { it.isFinite() && it > 0.0 }
+}
+
+internal fun weightEntryText(kg: Double, isJin: Boolean, delta: Double = 0.0): String {
+    val factor = if (isJin) 2.0 else 1.0
+    val value = kg * factor
+    return weightText(if (delta == 0.0) value else (value + delta).coerceIn(20.0 * factor, 350.0 * factor))
+}
+
+internal fun BodyMetricRecordEntity.updatedWeight(
+    kg: Double, time: Long, noteText: String, bodyFat: Double, sex: BodySex
+): BodyMetricRecordEntity {
+    val changedBodyFat = bodyFat != bodyFatPercent
+    val tier = if (changedBodyFat && bodyFat > 0.0) BodyCompositionAdvisor.matchedTier(bodyFat, sex) else null
+    return copy(
+        weightKg = kg,
+        recordedAt = time,
+        dayKey = if (time == recordedAt) dayKey else DayKeyFormatter.dayKey(time),
+        bodyFatPercent = bodyFat,
+        bodyFatRangeLabel = if (changedBodyFat) tier?.rangeLabel.orEmpty() else bodyFatRangeLabel,
+        bodyFatTierTitle = if (changedBodyFat) tier?.title.orEmpty() else bodyFatTierTitle,
+        note = if (noteText == note) note else noteText.trim()
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LogWeightSheet(
     targetDate: LocalDate,
     initialWeightKg: Double,
+    editingRecord: BodyMetricRecordEntity?,
     config: NornirConfig,
     onDismiss: () -> Unit
 ) {
@@ -1013,25 +1059,30 @@ fun LogWeightSheet(
     val app = remember(context) { NornirApplication.from(context) }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
+    val original = remember {
+        editingRecord ?: BodyMetricRecordEntity(
+            recordedAt = DayKeyFormatter.combineDateWithCurrentTime(targetDate),
+            weightKg = initialWeightKg,
+            heightCm = config.bodyHeightCm
+        )
+    }
     var isJin by remember { mutableStateOf(config.bodyWeightUnit == "jin") }
-    var displayWeight by remember {
-        val base = if (initialWeightKg > 0.0) initialWeightKg else 70.0
-        mutableDoubleStateOf(round((if (isJin) base * 2.0 else base) * 10.0) / 10.0)
+    var weightInputText by remember { mutableStateOf(weightEntryText(original.weightKg, isJin)) }
+    val weightKg = parseWeightKg(weightInputText, isJin)
+    var optionalBfText by remember { mutableStateOf(if (original.hasBodyFat) original.bodyFatPercent.toString() else "") }
+    val canEditBodyFat = original.estimationMethod == BodyFatEstimationMethod.MANUAL
+    val bodyFat = when {
+        !canEditBodyFat -> original.bodyFatPercent
+        optionalBfText.isBlank() -> 0.0
+        else -> optionalBfText.replace(',', '.').toDoubleOrNull()?.takeIf { it in 4.0..60.0 }
     }
-    var weightInputText by remember { mutableStateOf(String.format(Locale.US, "%.1f", displayWeight)) }
-    var optionalBfText by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    var recordedAtMillis by remember(targetDate) {
-        mutableStateOf(DayKeyFormatter.combineDateWithCurrentTime(targetDate))
-    }
+    var note by remember { mutableStateOf(original.note) }
+    var recordedAtMillis by remember { mutableStateOf(original.recordedAt) }
     val scrollBlocker = rememberSheetBodyScrollBlocker()
 
-    fun updateWeight(newVal: Double) {
-        val clamped = round(newVal.coerceIn(20.0, 350.0) * 10.0) / 10.0
-        displayWeight = clamped
-        weightInputText = String.format(Locale.US, "%.1f", clamped)
+    fun adjustWeight(delta: Double) {
+        weightInputText = weightEntryText(weightKg ?: return, isJin, delta)
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
 
     NornirModalSheet(
@@ -1049,9 +1100,9 @@ fun LogWeightSheet(
                     .padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = onDismiss) { Text("取消") }
+                TextButton(onClick = onDismiss) { Text(tr("取消")) }
                 Text(
-                    "记录体重",
+                    if (editingRecord == null) tr("记录体重") else tr("编辑体重"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
@@ -1076,16 +1127,16 @@ fun LogWeightSheet(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("体重数值", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(trPick("体重数值", "體重數值", "Weight", "体重"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.weight(1f))
                         SingleChoiceSegmentedButtonRow(modifier = Modifier.width(120.dp)) {
-                            listOf("kg" to false, "斤" to true).forEachIndexed { idx, (label, jin) ->
+                            listOf("kg" to false, trPick("斤", "斤", "jin", "斤") to true).forEachIndexed { idx, (label, jin) ->
                                 SegmentedButton(
                                     selected = isJin == jin,
                                     onClick = {
                                         if (isJin != jin) {
                                             isJin = jin
-                                            updateWeight(if (jin) displayWeight * 2.0 else displayWeight / 2.0)
+                                            if (weightKg != null) weightInputText = weightEntryText(weightKg, jin)
                                             scope.launch { app.configStore.setBodyWeightUnit(if (jin) "jin" else "kg") }
                                         }
                                     },
@@ -1105,25 +1156,21 @@ fun LogWeightSheet(
                     ) {
                         val step = if (isJin) 0.2 else 0.1
                         IconButton(
-                            onClick = {
-                                updateWeight(displayWeight - step)
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            },
+                            enabled = weightKg != null,
+                            onClick = { adjustWeight(-step) },
                             modifier = Modifier
                                 .size(48.dp)
                                 .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
                         ) {
-                            Icon(Icons.Rounded.Remove, contentDescription = "减少体重")
+                            Icon(Icons.Rounded.Remove, contentDescription = trPick("减少体重", "減少體重", "Decrease weight", "体重を減らす"))
                         }
 
                         OutlinedTextField(
                             value = weightInputText,
-                            onValueChange = { txt ->
-                                weightInputText = txt
-                                txt.replace(',', '.').toDoubleOrNull()?.let { displayWeight = it }
-                            },
+                            onValueChange = { weightInputText = it },
+                            isError = weightInputText.isNotBlank() && weightKg == null,
                             singleLine = true,
-                            suffix = { Text(if (isJin) "斤" else "kg") },
+                            suffix = { Text(if (isJin) trPick("斤", "斤", "jin", "斤") else "kg") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             textStyle = MaterialTheme.typography.headlineMedium.tabular().copy(
                                 fontWeight = FontWeight.Bold,
@@ -1133,15 +1180,13 @@ fun LogWeightSheet(
                         )
 
                         IconButton(
-                            onClick = {
-                                updateWeight(displayWeight + step)
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            },
+                            enabled = weightKg != null,
+                            onClick = { adjustWeight(step) },
                             modifier = Modifier
                                 .size(48.dp)
                                 .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "增加体重")
+                            Icon(Icons.Rounded.Add, contentDescription = trPick("增加体重", "增加體重", "Increase weight", "体重を増やす"))
                         }
                     }
 
@@ -1151,10 +1196,8 @@ fun LogWeightSheet(
                     ) {
                         listOf(-1.0, -0.5, 0.5, 1.0).forEach { delta ->
                             OutlinedButton(
-                                onClick = {
-                                    updateWeight(displayWeight + delta)
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                },
+                                enabled = weightKg != null,
+                                onClick = { adjustWeight(delta) },
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(vertical = 6.dp)
                             ) {
@@ -1171,22 +1214,28 @@ fun LogWeightSheet(
             NornirCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     DateTimePickerRow(
-                        label = "记录时间",
+                        label = trPick("记录时间", "記錄時間", "Time", "記録日時"),
                         epochMillis = recordedAtMillis,
                         onUpdateMillis = { recordedAtMillis = it }
                     )
-                    OutlinedTextField(
-                        value = optionalBfText,
-                        onValueChange = { optionalBfText = it },
-                        label = { Text("体脂率（选填 %）") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (canEditBodyFat) {
+                        OutlinedTextField(
+                            value = optionalBfText,
+                            onValueChange = { optionalBfText = it },
+                            label = { Text(trPick("体脂率（选填 %）", "體脂率（選填 %）", "Body fat % (optional)", "体脂肪率（任意 %）")) },
+                            singleLine = true,
+                            isError = bodyFat == null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (bodyFat == null) {
+                            Text(tr("体脂率请填 4–60 或留空"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     OutlinedTextField(
                         value = note,
                         onValueChange = { note = it },
-                        label = { Text("备注（选填，如：晨起空腹）") },
+                        label = { Text(trPick("备注（选填，如：晨起空腹）", "備註（選填）", "Note (optional)", "メモ（任意）")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1195,26 +1244,14 @@ fun LogWeightSheet(
 
             Button(
                 onClick = {
-                    val weightKg = if (isJin) displayWeight / 2.0 else displayWeight
-                    val bf = optionalBfText.replace(',', '.').toDoubleOrNull()?.takeIf { it in 4.0..60.0 } ?: 0.0
-                    val tier = if (bf > 0.0) BodyCompositionAdvisor.matchedTier(bf, config.bodySex) else null
-                    val entity = BodyMetricRecordEntity(
-                        recordedAt = recordedAtMillis,
-                        dayKey = DayKeyFormatter.dayKey(recordedAtMillis),
-                        weightKg = round(weightKg * 100.0) / 100.0,
-                        bodyFatPercent = bf,
-                        bodyFatRangeLabel = tier?.rangeLabel.orEmpty(),
-                        bodyFatTierTitle = tier?.title.orEmpty(),
-                        estimationMethodRaw = BodyFatEstimationMethod.MANUAL.rawValue,
-                        note = note.trim(),
-                        heightCm = config.bodyHeightCm
-                    )
+                    if (weightKg == null || bodyFat == null) return@Button
+                    val entity = original.updatedWeight(weightKg, recordedAtMillis, note, bodyFat, config.bodySex)
                     scope.launch {
                         app.database.bodyMetricDao().upsertRecord(entity)
                         onDismiss()
                     }
                 },
-                enabled = displayWeight > 0.0,
+                enabled = weightKg != null && bodyFat != null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
@@ -1223,7 +1260,7 @@ fun LogWeightSheet(
             ) {
                 Icon(Icons.Rounded.CheckCircle, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("保存体重记录", fontWeight = FontWeight.SemiBold)
+                Text(if (editingRecord == null) tr("保存体重记录") else trPick("保存修改", "儲存修改", "Save changes", "変更を保存"), fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(16.dp))
             }
@@ -1359,6 +1396,7 @@ fun BodyProfileGoalSheet(
 fun BodyMetricDetailSheet(
     record: BodyMetricRecordEntity,
     config: NornirConfig,
+    onEditWeight: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1374,8 +1412,8 @@ fun BodyMetricDetailSheet(
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("身体记录详情", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("完成") }
+                Text(trPick("身体记录详情", "身體記錄詳情", "Body entry", "身体記録の詳細"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text(tr("完成")) }
             }
 
             Column(
@@ -1396,7 +1434,7 @@ fun BodyMetricDetailSheet(
                     ) {
                         AsyncImage(
                             model = photoFile,
-                            contentDescription = "体态照片",
+                            contentDescription = trPick("体态照片", "體態照片", "Body photo", "体型写真"),
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxWidth().height(240.dp)
                         )
@@ -1428,11 +1466,11 @@ fun BodyMetricDetailSheet(
             NornirCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(record.dayKey, style = MaterialTheme.typography.titleMedium.tabular(), fontWeight = FontWeight.Bold)
+                        Text("${record.dayKey} ${DayKeyFormatter.timeString(record.recordedAt)}", style = MaterialTheme.typography.titleMedium.tabular(), fontWeight = FontWeight.Bold)
                         Spacer(Modifier.weight(1f))
                         Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = CircleShape) {
                             Text(
-                                record.estimationMethod.title,
+                                tr(record.estimationMethod.title),
                                 style = MaterialTheme.typography.labelSmall,
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                             )
@@ -1442,13 +1480,14 @@ fun BodyMetricDetailSheet(
                     Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                         if (record.hasWeight) {
                             Column {
-                                Text("体重", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(record.formattedWeight(config.bodyWeightUnit), style = MaterialTheme.typography.headlineSmall.tabular(), fontWeight = FontWeight.Bold)
+                                Text(tr("体重"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                val unit = if (config.bodyWeightUnit == "jin") trPick("斤", "斤", "jin", "斤") else "kg"
+                                Text("${weightText(record.displayWeight(config.bodyWeightUnit))} $unit", style = MaterialTheme.typography.headlineSmall.tabular(), fontWeight = FontWeight.Bold)
                             }
                         }
                         if (record.hasBodyFat) {
                             Column {
-                                Text("估算体脂率", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(trPick("估算体脂率", "估算體脂率", "Body fat", "推定体脂肪率"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(record.formattedBodyFat, style = MaterialTheme.typography.headlineSmall.tabular(), fontWeight = FontWeight.Bold, color = NornirColors.Sky)
                             }
                         }
@@ -1470,11 +1509,22 @@ fun BodyMetricDetailSheet(
                         Text(record.visualObservations, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (record.note.isNotBlank()) {
-                        Text("备注：${record.note}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${tr("备注")} · ${record.note}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
 
+            if (record.hasWeight) {
+                Button(
+                    onClick = onEditWeight,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = NornirColors.TrainFilledAccent)
+                ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(tr("编辑体重"))
+                }
+            }
             OutlinedButton(
                 onClick = {
                     onDelete()
@@ -1485,7 +1535,7 @@ fun BodyMetricDetailSheet(
             ) {
                 Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = NornirColors.Coral)
                 Spacer(Modifier.width(6.dp))
-                Text("删除这条记录", color = NornirColors.Coral)
+                Text(trPick("删除这条记录", "刪除這筆記錄", "Delete entry", "記録を削除"), color = NornirColors.Coral)
             }
             Spacer(Modifier.height(16.dp))
             }

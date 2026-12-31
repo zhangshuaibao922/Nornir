@@ -322,12 +322,18 @@ struct LearnedMealSchedule: Codable, Equatable, Sendable {
 enum WidgetWorkoutMode: String, Codable, Sendable {
     case inProgress
     case planned
+    case chooseSession
     case completed
     case restDay
     case unplanned
 }
 
 struct WidgetExerciseProgress: Codable, Equatable, Identifiable, Sendable {
+    struct Target: Codable, Equatable, Sendable {
+        var weight: Double
+        var reps: Int
+    }
+
     var id: String
     var equipmentKey: String
     var equipmentName: String
@@ -339,6 +345,7 @@ struct WidgetExerciseProgress: Codable, Equatable, Identifiable, Sendable {
     var isTimed: Bool
     var completedSets: Int
     var totalSets: Int
+    var remainingTargets: [Target]? = nil
 
     var isDone: Bool { completedSets >= max(1, totalSets) }
 
@@ -380,13 +387,11 @@ struct NornirWidgetSnapshot: Codable, Equatable, Sendable {
     var trainedWeekdaysMask: Int // bit 0 = Mon ... bit 6 = Sun
 
     var totalPlannedSets: Int {
-        let sum = exercises.reduce(0) { $0 + max(1, $1.totalSets) }
-        return max(sum, todayCompletedSets)
+        exercises.reduce(0) { $0 + max(1, $1.totalSets) }
     }
 
     var completedPlannedSets: Int {
-        let sum = exercises.reduce(0) { $0 + $1.completedSets }
-        return max(sum, todayCompletedSets)
+        exercises.reduce(0) { $0 + $1.completedSets }
     }
 
     var currentExercise: WidgetExerciseProgress? {
@@ -527,11 +532,11 @@ struct NornirWidgetDisplayState: Equatable, Sendable {
         }
 
         // Priority 4: Today has a scheduled workout plan ready to start
-        if effectiveMode == .planned {
+        if effectiveMode == .planned || effectiveMode == .chooseSession {
             return NornirWidgetDisplayState(
                 kind: .workoutPlanned,
                 pose: .workout,
-                deepLinkURL: URL(string: "nornir://train")!,
+                deepLinkURL: URL(string: effectiveMode == .chooseSession ? "nornir://train/active" : "nornir://train")!,
                 snapshot: snapshot
             )
         }
@@ -645,10 +650,10 @@ enum NornirWidgetStore {
     // MARK: - Interactive Widget Optimistic Mutations (Instant < 100ms feedback!)
 
     @discardableResult
-    static func applyStartPlannedWorkout(now: Date = Date(), in store: UserDefaults = defaults, reloadWidgets: Bool = true) -> NornirWidgetSnapshot {
-        guard !isRapidDuplicate(tag: "start", now: now, in: store) else { return loadSnapshot(from: store) }
+    static func applyStartPlannedWorkout(sessionId: String?, now: Date = Date(), in store: UserDefaults = defaults, reloadWidgets: Bool = true) -> NornirWidgetSnapshot {
         var snap = loadSnapshot(from: store)
-        guard snap.workoutMode == .planned else { return snap }
+        guard snap.sessionId == sessionId, snap.workoutMode == .planned,
+              !isRapidDuplicate(tag: "start", now: now, in: store) else { return snap }
         snap.workoutMode = .inProgress
         snap.updatedAt = now
         saveSnapshot(snap, to: store, reloadWidgets: reloadWidgets)
@@ -660,10 +665,10 @@ enum NornirWidgetStore {
     }
 
     @discardableResult
-    static func applyCompleteNextSet(now: Date = Date(), in store: UserDefaults = defaults, reloadWidgets: Bool = true) -> NornirWidgetSnapshot {
-        guard !isRapidDuplicate(tag: "completeSet", now: now, in: store) else { return loadSnapshot(from: store) }
+    static func applyCompleteNextSet(sessionId: String?, now: Date = Date(), in store: UserDefaults = defaults, reloadWidgets: Bool = true) -> NornirWidgetSnapshot {
         var snap = loadSnapshot(from: store)
-        guard snap.workoutMode == .inProgress || snap.workoutMode == .planned else { return snap }
+        guard snap.sessionId == sessionId, snap.workoutMode == .inProgress || snap.workoutMode == .planned,
+              !isRapidDuplicate(tag: "completeSet", now: now, in: store) else { return snap }
         guard let idx = snap.exercises.firstIndex(where: { !$0.isDone }) else { return snap }
         let ex = snap.exercises[idx]
         guard !ex.isTimed && ex.unit != "min" else { return snap }
@@ -678,6 +683,13 @@ enum NornirWidgetStore {
 
         let wasEmptyBeforeToday = snap.todayCompletedSets == 0
         snap.exercises[idx].completedSets += 1
+        if ex.remainingTargets?.isEmpty == false {
+            snap.exercises[idx].remainingTargets?.removeFirst()
+            if let next = snap.exercises[idx].remainingTargets?.first {
+                snap.exercises[idx].targetWeight = next.weight
+                snap.exercises[idx].targetReps = next.reps
+            }
+        }
         snap.todayCompletedSets += 1
         let weightKg = ex.unit.lowercased() == "lb" ? ex.targetWeight * 0.45359237 : ex.targetWeight
         snap.todayTotalVolumeKg += Int((weightKg * Double(max(1, ex.targetReps))).rounded())
@@ -713,10 +725,10 @@ enum NornirWidgetStore {
     }
 
     @discardableResult
-    static func applyExtendRest(addedSeconds: Int = 30, now: Date = Date(), in store: UserDefaults = defaults, reloadWidgets: Bool = true) -> NornirWidgetSnapshot {
-        guard !isRapidDuplicate(tag: "extendRest", now: now, in: store) else { return loadSnapshot(from: store) }
+    static func applyExtendRest(addedSeconds: Int = 30, sessionId: String?, now: Date = Date(), in store: UserDefaults = defaults, reloadWidgets: Bool = true) -> NornirWidgetSnapshot {
         var snap = loadSnapshot(from: store)
-        guard snap.workoutMode == .inProgress else { return snap }
+        guard snap.sessionId == sessionId, snap.workoutMode == .inProgress,
+              !isRapidDuplicate(tag: "extendRest", now: now, in: store) else { return snap }
         let baseDate: Date = {
             if let existing = snap.restEndsAt, existing > now {
                 return existing
@@ -741,10 +753,10 @@ enum NornirWidgetStore {
     }
 
     @discardableResult
-    static func applySkipRest(now: Date = Date(), in store: UserDefaults = defaults, reloadWidgets: Bool = true) -> NornirWidgetSnapshot {
-        guard !isRapidDuplicate(tag: "skipRest", now: now, in: store) else { return loadSnapshot(from: store) }
+    static func applySkipRest(sessionId: String?, now: Date = Date(), in store: UserDefaults = defaults, reloadWidgets: Bool = true) -> NornirWidgetSnapshot {
         var snap = loadSnapshot(from: store)
-        guard snap.workoutMode == .inProgress else { return snap }
+        guard snap.sessionId == sessionId, snap.workoutMode == .inProgress,
+              !isRapidDuplicate(tag: "skipRest", now: now, in: store) else { return snap }
         snap.restEndsAt = nil
         snap.updatedAt = now
         saveSnapshot(snap, to: store, reloadWidgets: reloadWidgets)

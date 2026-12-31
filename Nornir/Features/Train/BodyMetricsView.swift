@@ -46,6 +46,8 @@ struct BodyMetricsSectionView: View {
     @State private var showMovingAverage: Bool = true
     @State private var selectedChartDate: Date? = nil
     @State private var activeDetailRecord: BodyMetricRecord? = nil
+    @State private var editingWeight: BodyMetricRecord?
+    @State private var showAllRecords = false
     @State private var hapticTick: Int = 0
 
     private var weightRecords: [BodyMetricRecord] {
@@ -148,6 +150,9 @@ struct BodyMetricsSectionView: View {
                 targetDate: selectedDate,
                 initialWeightKg: latestWeightRecord?.weightKg ?? 70.0
             )
+        }
+        .sheet(item: $editingWeight) { record in
+            LogWeightSheet(editing: record)
         }
         .sheet(isPresented: $showBodyFatSheet) {
             BodyFatEstimatorSheet(
@@ -264,16 +269,23 @@ struct BodyMetricsSectionView: View {
                 HStack(spacing: 12) {
                     // Weight Hero Block
                     Button {
-                        showLogWeightSheet = true
+                        if let latestW {
+                            editingWeight = latestW
+                        } else {
+                            showLogWeightSheet = true
+                        }
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("最新体重")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            HStack {
+                                Text("最新体重")
+                                if latestW != nil { Image(systemName: "pencil") }
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
 
                             HStack(alignment: .lastTextBaseline, spacing: 3) {
                                 if let latestW {
-                                    Text(String(format: "%.1f", latestW.displayWeight(unit: config.bodyWeightUnit)))
+                                    Text(BodyMetricRecord.formatValue(latestW.displayWeight(unit: config.bodyWeightUnit)))
                                         .font(.system(size: 28, weight: .bold, design: .rounded))
                                         .foregroundStyle(.primary)
                                         .monospacedDigit()
@@ -290,9 +302,14 @@ struct BodyMetricsSectionView: View {
                             if let delta = weightDelta {
                                 let sign = delta > 0 ? "+" : ""
                                 let deltaColor: Color = abs(delta) < 0.05 ? .secondary : (delta < 0 ? NornirTheme.trainAccent : .orange)
-                                Text(String(format: "较上次 %@%.1f %@", sign, delta, weightUnitSuffix))
+                                Text(String(format: "较上次 %@%@ %@", sign, BodyMetricRecord.formatValue(delta), weightUnitSuffix))
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(deltaColor)
+                                    .monospacedDigit()
+                            } else if let latestW {
+                                Text(latestW.dayKey)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
                                     .monospacedDigit()
                             } else {
                                 Text(targetDateWeightPrompt)
@@ -305,6 +322,7 @@ struct BodyMetricsSectionView: View {
                         .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityHint(latestW == nil ? "记体重" : "编辑体重")
 
                     // Body Fat Hero Block
                     Button {
@@ -508,7 +526,7 @@ struct BodyMetricsSectionView: View {
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
                                 HStack(spacing: 8) {
-                                    Text(String(format: "%.1f %@", hovered.value, unitLabel))
+                                    Text(BodyMetricRecord.formatValue(hovered.value) + " " + unitLabel)
                                         .font(.headline.weight(.bold))
                                         .foregroundStyle(chartAccent)
                                         .monospacedDigit()
@@ -529,7 +547,7 @@ struct BodyMetricsSectionView: View {
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
                                 HStack(spacing: 8) {
-                                    Text(String(format: "%@%.1f %@", sign, diff, unitLabel))
+                                    Text(sign + BodyMetricRecord.formatValue(diff) + " " + unitLabel)
                                         .font(.headline.weight(.bold))
                                         .foregroundStyle(diff <= 0 ? NornirTheme.trainAccent : .orange)
                                         .monospacedDigit()
@@ -548,7 +566,7 @@ struct BodyMetricsSectionView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
-                        Text(String(format: "%.1f %@", only.value, unitLabel))
+                        Text(BodyMetricRecord.formatValue(only.value) + " " + unitLabel)
                             .font(.headline.weight(.bold))
                             .foregroundStyle(chartAccent)
                             .monospacedDigit()
@@ -725,11 +743,17 @@ struct BodyMetricsSectionView: View {
             } else {
                 NornirCard(padding: 14) {
                     VStack(spacing: 0) {
-                        ForEach(Array(allRecords.prefix(25).enumerated()), id: \.element.id) { idx, record in
+                        ForEach(allRecords.prefix(showAllRecords ? allRecords.count : 25).enumerated(), id: \.element.id) { idx, record in
                             if idx > 0 {
                                 Divider().padding(.vertical, 8)
                             }
                             historyRow(record)
+                        }
+                        if allRecords.count > 25 {
+                            Button(showAllRecords ? "收起" : "查看全部") {
+                                showAllRecords.toggle()
+                            }
+                            .padding(.top, 12)
                         }
                     }
                 }
@@ -781,6 +805,10 @@ struct BodyMetricsSectionView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
+                        Text(record.recordedAt, style: .time)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
 
                         if !record.bodyFatTierTitle.isEmpty {
                             Text("· \(record.bodyFatTierTitle)")
@@ -819,24 +847,111 @@ struct BodyMetricsSectionView: View {
 
 // MARK: - Quick Log Weight Sheet
 
+struct BodyWeightDraft {
+    let original: BodyMetricRecord?
+    var recordedAt: Date
+    private(set) var isJin: Bool
+    var weightText: String
+    var bodyFatText: String
+    var note: String
+
+    init(editing record: BodyMetricRecord? = nil, targetDate: Date = Date(), initialWeightKg: Double = 70, isJin: Bool) {
+        original = record
+        self.isJin = isJin
+        if let record {
+            recordedAt = record.recordedAt
+        } else {
+            let cal = Calendar.current
+            let now = cal.dateComponents([.hour, .minute, .second], from: Date())
+            recordedAt = cal.date(
+                bySettingHour: now.hour ?? 8, minute: now.minute ?? 0, second: now.second ?? 0, of: targetDate
+            ) ?? targetDate
+        }
+        let weight = (record?.weightKg ?? initialWeightKg) * (isJin ? 2 : 1)
+        weightText = BodyMetricRecord.formatValue(weight)
+        bodyFatText = record.flatMap { $0.hasBodyFat ? String($0.bodyFatPercent) : nil } ?? ""
+        note = record?.note ?? ""
+    }
+
+    var displayWeight: Double? {
+        Double(weightText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: "."))
+    }
+
+    var weightKg: Double? {
+        guard let displayWeight else { return nil }
+        let kg = ((isJin ? displayWeight / 2 : displayWeight) * 100).rounded() / 100
+        return kg.isFinite && kg > 0 ? kg : nil
+    }
+
+    mutating func changeUnit(toJin: Bool) {
+        if let kg = weightKg {
+            weightText = BodyMetricRecord.formatValue(toJin ? kg * 2 : kg)
+        }
+        isJin = toJin
+    }
+
+    var canEditBodyFat: Bool { (original?.estimationMethod ?? .manual) == .manual }
+
+    var bodyFat: Double? {
+        if !canEditBodyFat { return original?.bodyFatPercent }
+        let value = bodyFatText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
+        if value.isEmpty { return 0 }
+        guard let number = Double(value), (4...60).contains(number) else { return nil }
+        return number
+    }
+
+    @MainActor
+    func save(in context: ModelContext) throws -> BodyMetricRecord? {
+        guard let kg = weightKg, let percent = bodyFat else { return nil }
+        let config = AIConfigStore.shared
+        let record = original ?? BodyMetricRecord(recordedAt: recordedAt, heightCm: config.bodyHeightCm)
+        if record.weightKg != kg || record.recordedAt != recordedAt || record.bodyFatPercent != percent {
+            record.syncedToHealthKit = false
+        }
+        record.weightKg = kg
+        if record.recordedAt != recordedAt {
+            record.recordedAt = recordedAt
+            record.dayKey = DayKeyFormatter.dayKey(for: recordedAt)
+        }
+        if record.note != note { record.note = note.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if record.bodyFatPercent != percent {
+            let tier = percent > 0 ? BodyCompositionAdvisor.matchedTier(for: percent, sex: config.bodySex) : nil
+            record.bodyFatPercent = percent
+            record.bodyFatRangeLabel = tier?.rangeLabel ?? ""
+            record.bodyFatTierTitle = tier?.title ?? ""
+        }
+        if original == nil { context.insert(record) }
+        try context.save()
+        return record
+    }
+}
+
 struct LogWeightSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-
-    let targetDate: Date
-    let initialWeightKg: Double
-
     @State private var config = AIConfigStore.shared
-    @State private var displayWeight: Double = 70.0
-    @State private var optionalBodyFatText: String = ""
-    @State private var note: String = ""
-    @State private var recordDate: Date = Date()
+    @State private var draft: BodyWeightDraft
+    @State private var saveError: String?
     @State private var stepTick: Int = 0
     @State private var savedTick: Int = 0
+
+    init(editing record: BodyMetricRecord? = nil, targetDate: Date = Date(), initialWeightKg: Double = 70) {
+        _draft = State(initialValue: BodyWeightDraft(
+            editing: record, targetDate: targetDate, initialWeightKg: initialWeightKg,
+            isJin: AIConfigStore.shared.bodyWeightUnit == "jin"
+        ))
+    }
 
     private var isJin: Bool { config.bodyWeightUnit == "jin" }
     private var unitSuffix: String { isJin ? "斤" : "kg" }
     private var stepValue: Double { isJin ? 0.2 : 0.1 }
+
+    private func adjust(_ delta: Double) {
+        guard let weight = draft.displayWeight else { return }
+        let factor = isJin ? 2.0 : 1.0
+        draft.weightText = BodyMetricRecord.formatValue(min(350 * factor, max(20 * factor, weight + delta)))
+        stepTick += 1
+    }
 
     var body: some View {
         NavigationStack {
@@ -855,19 +970,14 @@ struct LogWeightSheet: View {
                                 }
                                 .pickerStyle(.segmented)
                                 .frame(width: 120)
-                                .onChange(of: config.bodyWeightUnit) { oldVal, newVal in
-                                    if oldVal == "kg" && newVal == "jin" {
-                                        displayWeight = (displayWeight * 2.0 * 10).rounded() / 10
-                                    } else if oldVal == "jin" && newVal == "kg" {
-                                        displayWeight = (displayWeight / 2.0 * 10).rounded() / 10
-                                    }
+                                .onChange(of: config.bodyWeightUnit) { _, newUnit in
+                                    draft.changeUnit(toJin: newUnit == "jin")
                                 }
                             }
 
                             HStack(spacing: 16) {
                                 Button {
-                                    displayWeight = max(20, ((displayWeight - stepValue) * 10).rounded() / 10)
-                                    stepTick += 1
+                                    adjust(-stepValue)
                                 } label: {
                                     Image(systemName: "minus")
                                         .font(.title3.weight(.semibold))
@@ -877,7 +987,7 @@ struct LogWeightSheet: View {
                                 .accessibilityLabel("减少体重")
 
                                 VStack(spacing: 2) {
-                                    TextField("70.0", value: $displayWeight, format: .number.precision(.fractionLength(0...1)))
+                                    TextField("70.0", text: $draft.weightText)
                                         .keyboardType(.decimalPad)
                                         .multilineTextAlignment(.center)
                                         .font(.system(size: 40, weight: .bold, design: .rounded))
@@ -889,8 +999,7 @@ struct LogWeightSheet: View {
                                 .frame(maxWidth: .infinity)
 
                                 Button {
-                                    displayWeight = min(350, ((displayWeight + stepValue) * 10).rounded() / 10)
-                                    stepTick += 1
+                                    adjust(stepValue)
                                 } label: {
                                     Image(systemName: "plus")
                                         .font(.title3.weight(.semibold))
@@ -903,8 +1012,7 @@ struct LogWeightSheet: View {
                             HStack(spacing: 8) {
                                 ForEach([-1.0, -0.5, 0.5, 1.0], id: \.self) { delta in
                                     Button(delta > 0 ? "+\(WorkoutSetLog.cleanNumber(delta))" : WorkoutSetLog.cleanNumber(delta)) {
-                                        displayWeight = max(20, ((displayWeight + delta) * 10).rounded() / 10)
-                                        stepTick += 1
+                                        adjust(delta)
                                     }
                                     .font(.caption.weight(.semibold))
                                     .monospacedDigit()
@@ -918,28 +1026,46 @@ struct LogWeightSheet: View {
 
                     NornirCard {
                         VStack(spacing: 12) {
-                            DatePicker("记录时间", selection: $recordDate, displayedComponents: [.date, .hourAndMinute])
+                            DatePicker("记录时间", selection: $draft.recordedAt, displayedComponents: [.date, .hourAndMinute])
                                 .font(.subheadline)
 
-                            Divider()
-
-                            HStack {
-                                Text("体脂率（选填 %）")
-                                    .font(.subheadline)
-                                Spacer()
-                                TextField("如 17.5", text: $optionalBodyFatText)
-                                    .keyboardType(.decimalPad)
-                                    .multilineTextAlignment(.trailing)
-                                    .font(.subheadline.weight(.semibold))
-                                    .monospacedDigit()
-                                    .frame(width: 90)
+                            if draft.canEditBodyFat {
+                                Divider()
+                                HStack {
+                                    Text("体脂率（选填 %）")
+                                        .font(.subheadline)
+                                    Spacer()
+                                    TextField("如 17.5", text: $draft.bodyFatText)
+                                        .keyboardType(.decimalPad)
+                                        .multilineTextAlignment(.trailing)
+                                        .font(.subheadline.weight(.semibold))
+                                        .monospacedDigit()
+                                        .frame(width: 90)
+                                }
+                                if draft.bodyFat == nil {
+                                    Text("体脂率请填 4–60 或留空")
+                                        .font(.caption)
+                                        .foregroundStyle(.red)
+                                }
                             }
 
                             Divider()
 
-                            TextField("备注（选填，如：晨起空腹 / 聚餐后）", text: $note)
+                            TextField("备注（选填，如：晨起空腹 / 聚餐后）", text: $draft.note)
                                 .font(.subheadline)
                         }
+                    }
+
+                    if draft.original?.syncedToHealthKit == true {
+                        Text("修改不会替换 Apple 健康中的原记录。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if let saveError {
+                        Text(saveError)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
                     }
 
                     Button {
@@ -952,30 +1078,19 @@ struct LogWeightSheet: View {
                     }
                     .buttonStyle(.glassProminent)
                     .tint(NornirTheme.trainAccent)
-                    .disabled(displayWeight <= 0)
+                    .disabled(draft.weightKg == nil || draft.bodyFat == nil)
                 }
                 .padding(16)
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("记录体重")
+            .navigationTitle(draft.original == nil ? "记录体重" : "编辑体重")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
             }
-            .onAppear {
-                let initial = initialWeightKg > 0 ? initialWeightKg : 70.0
-                displayWeight = isJin ? ((initial * 2.0 * 10).rounded() / 10) : ((initial * 10).rounded() / 10)
-                let cal = Calendar.current
-                let nowComps = cal.dateComponents([.hour, .minute], from: Date())
-                recordDate = cal.date(
-                    bySettingHour: nowComps.hour ?? 8,
-                    minute: nowComps.minute ?? 0,
-                    second: 0,
-                    of: DayKeyFormatter.startOfDay(targetDate)
-                ) ?? targetDate
-            }
+            .scrollDismissesKeyboard(.interactively)
             .sensoryFeedback(.impact(flexibility: .soft), trigger: stepTick)
             .sensoryFeedback(.success, trigger: savedTick)
         }
@@ -984,32 +1099,22 @@ struct LogWeightSheet: View {
     }
 
     private func saveRecord() {
-        let weightKg = isJin ? (displayWeight / 2.0) : displayWeight
-        let parsedBF = Double(optionalBodyFatText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")) ?? 0
-        let clampedBF = (parsedBF >= 4 && parsedBF <= 60) ? parsedBF : 0
-        let tier = clampedBF > 0 ? BodyCompositionAdvisor.matchedTier(for: clampedBF, sex: config.bodySex) : nil
-
-        let record = BodyMetricRecord(
-            recordedAt: recordDate,
-            weightKg: (weightKg * 100).rounded() / 100,
-            bodyFatPercent: clampedBF,
-            bodyFatRangeLabel: tier?.rangeLabel ?? "",
-            bodyFatTierTitle: tier?.title ?? "",
-            estimationMethod: .manual,
-            note: note.trimmingCharacters(in: .whitespacesAndNewlines),
-            heightCm: config.bodyHeightCm
-        )
-        modelContext.insert(record)
-        try? modelContext.save()
-        savedTick += 1
-        Task {
-            let synced = await HealthKitSyncService.shared.syncBodyMetric(record)
-            if synced {
-                record.syncedToHealthKit = true
-                try? modelContext.save()
+        do {
+            guard let record = try draft.save(in: modelContext) else { return }
+            savedTick += 1
+            // Older HealthKit samples have no sync identifier. Re-inserting would duplicate them.
+            if draft.original == nil {
+                Task {
+                    if await HealthKitSyncService.shared.syncBodyMetric(record) {
+                        record.syncedToHealthKit = true
+                        try? modelContext.save()
+                    }
+                }
             }
+            dismiss()
+        } catch {
+            saveError = error.localizedDescription
         }
-        dismiss()
     }
 }
 
@@ -1105,6 +1210,7 @@ struct BodyMetricDetailSheet: View {
     @Bindable var record: BodyMetricRecord
     @State private var config = AIConfigStore.shared
     @State private var hapticTick: Int = 0
+    @State private var showWeightEditor = false
 
     var body: some View {
         NavigationStack {
@@ -1243,7 +1349,15 @@ struct BodyMetricDetailSheet: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle("身体记录详情")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showWeightEditor) {
+                LogWeightSheet(editing: record)
+            }
             .toolbar {
+                if record.hasWeight {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("编辑体重") { showWeightEditor = true }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }

@@ -38,8 +38,8 @@ enum NornirTab: String, CaseIterable, Identifiable, Hashable, Codable, Sendable 
     var filledTint: Color {
         switch self {
         case .train: return NornirTheme.trainFilledAccent
-        case .meals: return NornirTheme.mealsAccent
-        case .spend: return NornirTheme.spendAccent
+        case .meals: return NornirTheme.mealsFilledAccent
+        case .spend: return NornirTheme.spendFilledAccent
         }
     }
 

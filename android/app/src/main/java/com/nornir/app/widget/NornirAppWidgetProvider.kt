@@ -7,6 +7,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
+import androidx.room.withTransaction
 import android.os.Build
 import android.os.SystemClock
 import android.view.View
@@ -14,7 +16,7 @@ import android.widget.RemoteViews
 import com.nornir.app.MainActivity
 import com.nornir.app.NornirApplication
 import com.nornir.app.R
-import com.nornir.app.data.local.WorkoutPhase
+import com.nornir.app.domain.NornirWidgetSnapshot
 import com.nornir.app.data.local.WorkoutSessionEntity
 import com.nornir.app.data.local.WorkoutSessionStatus
 import com.nornir.app.data.local.WorkoutSetLogEntity
@@ -65,7 +67,7 @@ class NornirAppWidgetProvider : AppWidgetProvider() {
         val pendingResult = goAsync()
         scope.launch {
             try {
-                handleInteractiveAction(context, action)
+                intent.data?.let { handleInteractiveAction(context, action, it) }
                 val mgr = AppWidgetManager.getInstance(context)
                 val ids = mgr.getAppWidgetIds(ComponentName(context, NornirAppWidgetProvider::class.java))
                 updateWidgetsInternal(context, mgr, ids)
@@ -75,119 +77,71 @@ class NornirAppWidgetProvider : AppWidgetProvider() {
         }
     }
 
-    private suspend fun handleInteractiveAction(context: Context, action: String) {
+    private suspend fun handleInteractiveAction(context: Context, action: String, target: Uri) {
         val app = NornirApplication.from(context.applicationContext)
         val dao = app.database.workoutDao()
         val config = app.configStore.currentConfig()
         val now = System.currentTimeMillis()
         val today = LocalDate.now()
         val todayKey = DayKeyFormatter.dayKey(today)
+        val sessionId = target.getQueryParameter("session")
 
-        val allSessions = dao.getAllSessions()
-        val allLogs = dao.getAllLogs()
-        val allTemplates = app.database.workoutTemplateDao().getAllTemplates()
-        val allEquipments = app.database.equipmentDao().getAllEquipments()
-        val allEntries = dao.getAllWeeklyPlans()
-
-        suspend fun resolveOrStartActiveSession(): WorkoutSessionEntity? {
-            allSessions.firstOrNull { it.status == WorkoutSessionStatus.IN_PROGRESS }?.let { return it }
-            allSessions.firstOrNull { it.dayKey == todayKey && it.status == WorkoutSessionStatus.PLANNED }?.let { planned ->
-                val started = planned.copy(
+        val logged = app.database.withTransaction {
+            val sessions = dao.getAllSessions()
+            if (action == ACTION_START_WORKOUT) {
+                if (target.getQueryParameter("day") != todayKey) return@withTransaction null
+                val planned = if (sessionId != null) {
+                    NornirWidgetSnapshotBuilder.actionSession(sessions, sessionId, todayKey) ?: return@withTransaction null
+                } else {
+                    // A weekly preview has no persisted session ID yet. Match its exact day and rule.
+                    if (sessions.any { it.dayKey == todayKey || it.status == WorkoutSessionStatus.IN_PROGRESS } ||
+                        dao.getLogsForDay(todayKey).isNotEmpty()) return@withTransaction null
+                    val plan = WorkoutPlanResolver.resolveWeeklyEntry(today, dao.getAllWeeklyPlans()) ?: return@withTransaction null
+                    if (plan.id != target.getQueryParameter("weekly") || plan.isRestDay) return@withTransaction null
+                    val template = app.database.workoutTemplateDao().getAllTemplates()
+                        .firstOrNull { it.remoteKey == plan.templateKey } ?: return@withTransaction null
+                    val equipment = app.database.equipmentDao().getAllEquipments().associateBy { it.remoteKey }
+                    val items = WorkoutPlanResolver.buildSessionItems(template, dao.getAllLogs(), equipment)
+                    WorkoutSessionEntity(
+                        dayKey = todayKey, title = plan.title.ifBlank { template.name }, templateKey = template.remoteKey,
+                        plannedItemsJson = WorkoutSessionEntity.encodeItems(items)
+                    )
+                }
+                dao.upsertSession(planned.copy(
                     statusRaw = WorkoutSessionStatus.IN_PROGRESS.rawValue,
-                    startedAt = planned.startedAt ?: now,
-                    updatedAt = now
-                )
-                dao.upsertSession(started)
-                return started
+                    startedAt = planned.startedAt ?: now, updatedAt = now
+                ))
+                return@withTransaction null
             }
-            val weekly = WorkoutPlanResolver.resolveWeeklyEntry(today, allEntries) ?: return null
-            if (weekly.isRestDay) return null
-            val tpl = weekly.templateKey?.let { key -> allTemplates.firstOrNull { it.remoteKey == key } } ?: return null
-            val eqMap = allEquipments.associateBy { it.remoteKey }
-            val items = WorkoutPlanResolver.buildSessionItems(tpl, allLogs, eqMap)
-            val created = WorkoutSessionEntity(
-                dayKey = todayKey,
-                title = weekly.title.ifBlank { tpl.name },
-                templateKey = tpl.remoteKey,
-                statusRaw = WorkoutSessionStatus.IN_PROGRESS.rawValue,
-                startedAt = now,
-                updatedAt = now,
-                plannedItemsJson = WorkoutSessionEntity.encodeItems(items)
-            )
-            dao.upsertSession(created)
-            return created
-        }
 
-        when (action) {
-            ACTION_START_WORKOUT -> {
-                resolveOrStartActiveSession()
+            val live = NornirWidgetSnapshotBuilder.actionSession(sessions, sessionId) ?: return@withTransaction null
+            if (action != ACTION_COMPLETE_SET) {
+                val end = if (action == ACTION_EXTEND_REST) minOf(now + 600_000L, max(now, live.restEndsAt ?: now) + 30_000L) else null
+                dao.upsertSession(live.copy(restEndsAt = end, updatedAt = now))
+                return@withTransaction null
             }
-            ACTION_COMPLETE_SET -> {
-                val sess = resolveOrStartActiveSession() ?: return
-                val sessLogs = dao.getLogsForDay(sess.dayKey).filter { it.sessionId == sess.id }
-                val items = sess.decodedItems()
-                val targetItem = items.firstOrNull { item ->
-                    val done = sessLogs.count {
-                        it.sessionItemId == item.id || (it.sessionItemId == null && it.equipmentKey == item.equipmentKey)
-                    }
-                    done < max(1, item.rows.size)
-                } ?: return
-                if (targetItem.isTimed || targetItem.unit == "min") return
 
-                val doneForItem = sessLogs.count {
-                    it.sessionItemId == targetItem.id || (it.sessionItemId == null && it.equipmentKey == targetItem.equipmentKey)
-                }
-                val row = targetItem.rows.getOrNull(doneForItem) ?: targetItem.rows.lastOrNull()
-                val newLog = WorkoutSetLogEntity(
-                    performedAt = now,
-                    dayKey = sess.dayKey,
-                    equipmentKey = targetItem.equipmentKey,
-                    equipmentNameSnapshot = targetItem.equipmentName,
-                    categoryKeySnapshot = targetItem.categoryKey,
-                    phaseRaw = targetItem.phaseRaw,
-                    setIndex = doneForItem + 1,
-                    weight = max(0.0, row?.weight ?: 0.0),
-                    unit = targetItem.unit,
-                    reps = max(1, row?.reps ?: 10),
-                    note = "",
-                    isPR = false,
-                    sessionId = sess.id,
-                    sessionItemId = targetItem.id
-                )
-                dao.insertLog(newLog)
-                app.database.equipmentDao().markEquipmentUsed(targetItem.equipmentKey, now)
+            val logs = dao.getLogsForDay(live.dayKey).filter { it.sessionId == live.id }
+            val exercise = NornirWidgetSnapshotBuilder.mapItems(live.decodedItems(), logs).firstOrNull { !it.isDone }
+                ?: return@withTransaction null
+            val index = exercise.nextSetIndex ?: return@withTransaction null
+            if (exercise.isTimed || exercise.id != target.getQueryParameter("exercise") ||
+                index.toString() != target.getQueryParameter("set")) return@withTransaction null
+            dao.insertLog(WorkoutSetLogEntity(
+                performedAt = now, dayKey = live.dayKey, sessionId = live.id, sessionItemId = exercise.id,
+                equipmentKey = exercise.equipmentKey, equipmentNameSnapshot = exercise.equipmentName,
+                categoryKeySnapshot = exercise.categoryKey, phaseRaw = exercise.phaseRaw,
+                setIndex = index, weight = exercise.targetWeight, unit = exercise.unit, reps = exercise.targetReps
+            ))
+            app.database.equipmentDao().markEquipmentUsed(exercise.equipmentKey, now)
+            val changed = WorkoutPlanResolver.recomputedPRLogs(exercise.equipmentKey, exercise.unit, dao.getAllLogs())
+            if (changed.isNotEmpty()) dao.insertLogs(changed)
+            dao.upsertSession(live.copy(restEndsAt = now + max(30, config.defaultRestSeconds) * 1000L, updatedAt = now))
+            live
+        } ?: return
 
-                if (targetItem.phase == WorkoutPhase.STRENGTH) {
-                    val sameEquip = dao.getAllLogs()
-                        .filter { it.equipmentKey == targetItem.equipmentKey && it.unit == targetItem.unit && it.phase == WorkoutPhase.STRENGTH }
-                        .sortedBy { it.performedAt }
-                    var runningMax = 0.0
-                    val changed = mutableListOf<WorkoutSetLogEntity>()
-                    for (entry in sameEquip) {
-                        val expectedPR = entry.weight > 0.0 && runningMax > 0.0 && entry.weight > runningMax
-                        if (entry.weight > runningMax) runningMax = entry.weight
-                        if (entry.isPR != expectedPR) {
-                            changed.add(entry.copy(isPR = expectedPR))
-                        }
-                    }
-                    if (changed.isNotEmpty()) dao.insertLogs(changed)
-                }
-
-                val restSec = max(30, config.defaultRestSeconds)
-                dao.upsertSession(sess.copy(restEndsAt = now + restSec * 1000L, updatedAt = now))
-                app.calendarSyncManager.syncWorkoutDay(today, dao.getLogsForDay(sess.dayKey), sess.title.takeIf { it.isNotBlank() })
-            }
-            ACTION_EXTEND_REST -> {
-                val live = allSessions.firstOrNull { it.status == WorkoutSessionStatus.IN_PROGRESS } ?: return
-                val base = max(now, live.restEndsAt ?: now)
-                val newEnd = minOf(now + 600_000L, base + 30_000L)
-                dao.upsertSession(live.copy(restEndsAt = newEnd, updatedAt = now))
-            }
-            ACTION_SKIP_REST -> {
-                val live = allSessions.firstOrNull { it.status == WorkoutSessionStatus.IN_PROGRESS } ?: return
-                dao.upsertSession(live.copy(restEndsAt = null, updatedAt = now))
-            }
-        }
+        val date = DayKeyFormatter.dateFromDayKey(logged.dayKey) ?: return
+        app.calendarSyncManager.syncWorkoutDay(date, dao.getLogsForDay(logged.dayKey), logged.title.takeIf { it.isNotBlank() })
     }
 
     private suspend fun updateWidgetsInternal(
@@ -245,10 +199,10 @@ class NornirAppWidgetProvider : AppWidgetProvider() {
                     views.setViewVisibility(R.id.btn_secondary, View.VISIBLE)
                     views.setTextViewText(R.id.btn_secondary, "+30秒")
                     views.setTextColor(R.id.btn_secondary, Color.parseColor("#FF3854C2"))
-                    views.setOnClickPendingIntent(R.id.btn_secondary, actionPendingIntent(context, ACTION_EXTEND_REST, 102))
+                    views.setOnClickPendingIntent(R.id.btn_secondary, actionPendingIntent(context, ACTION_EXTEND_REST, snapshot))
                     views.setViewVisibility(R.id.btn_tertiary, View.VISIBLE)
                     views.setTextViewText(R.id.btn_tertiary, "跳过休息")
-                    views.setOnClickPendingIntent(R.id.btn_tertiary, actionPendingIntent(context, ACTION_SKIP_REST, 103))
+                    views.setOnClickPendingIntent(R.id.btn_tertiary, actionPendingIntent(context, ACTION_SKIP_REST, snapshot))
                 }
 
                 is NornirWidgetDisplayKind.WorkoutActive -> {
@@ -267,7 +221,7 @@ class NornirAppWidgetProvider : AppWidgetProvider() {
                     views.setViewVisibility(R.id.btn_secondary, View.VISIBLE)
                     views.setTextViewText(R.id.btn_secondary, "+30秒休息")
                     views.setTextColor(R.id.btn_secondary, Color.parseColor("#FF147357"))
-                    views.setOnClickPendingIntent(R.id.btn_secondary, actionPendingIntent(context, ACTION_EXTEND_REST, 102))
+                    views.setOnClickPendingIntent(R.id.btn_secondary, actionPendingIntent(context, ACTION_EXTEND_REST, snapshot))
                 }
 
                 is NornirWidgetDisplayKind.MealtimeNudge -> {
@@ -291,12 +245,19 @@ class NornirAppWidgetProvider : AppWidgetProvider() {
                     views.setTextColor(R.id.tv_kicker, Color.parseColor("#FF147357"))
                     views.setTextViewText(R.id.tv_kicker, "今日训练计划")
                     views.setTextViewText(R.id.tv_title, snapshot.planTitle.ifBlank { "准备开练" })
-                    views.setTextViewText(R.id.tv_subtitle, "${max(1, snapshot.exercises.size)} 个动作 · 共 ${max(1, snapshot.totalPlannedSets)} 组")
-
+                    val choose = snapshot.needsSessionPicker
+                    views.setTextViewText(R.id.tv_subtitle, when {
+                        choose -> "打开训练页选择本场"
+                        snapshot.exercises.isEmpty() -> "开始后添加动作"
+                        else -> "${snapshot.exercises.size} 个动作 · 共 ${snapshot.totalPlannedSets} 组"
+                    })
                     views.setViewVisibility(R.id.action_bar, View.VISIBLE)
                     views.setInt(R.id.btn_primary, "setBackgroundResource", R.drawable.widget_btn_primary_train)
-                    views.setTextViewText(R.id.btn_primary, "▶ 开始训练")
-                    views.setOnClickPendingIntent(R.id.btn_primary, actionPendingIntent(context, ACTION_START_WORKOUT, 100))
+                    views.setTextViewText(R.id.btn_primary, if (choose) "选择场次" else "▶ 开始本场")
+                    views.setOnClickPendingIntent(R.id.btn_primary,
+                        if (choose) openAppPendingIntent(context, "train", widgetId + 1000)
+                        else actionPendingIntent(context, ACTION_START_WORKOUT, snapshot)
+                    )
                 }
 
                 is NornirWidgetDisplayKind.WorkoutCompleted -> {
@@ -348,7 +309,7 @@ class NornirAppWidgetProvider : AppWidgetProvider() {
     private fun configurePrimaryWorkoutButton(
         context: Context,
         views: RemoteViews,
-        snapshot: com.nornir.app.domain.NornirWidgetSnapshot,
+        snapshot: NornirWidgetSnapshot,
         bgRes: Int,
         widgetId: Int
     ) {
@@ -360,7 +321,7 @@ class NornirAppWidgetProvider : AppWidgetProvider() {
             }
             snapshot.canQuickAddStrengthSet -> {
                 views.setTextViewText(R.id.btn_primary, "+1 组")
-                views.setOnClickPendingIntent(R.id.btn_primary, actionPendingIntent(context, ACTION_COMPLETE_SET, 101))
+                views.setOnClickPendingIntent(R.id.btn_primary, actionPendingIntent(context, ACTION_COMPLETE_SET, snapshot))
             }
             else -> {
                 views.setTextViewText(R.id.btn_primary, "继续训练")
@@ -369,16 +330,18 @@ class NornirAppWidgetProvider : AppWidgetProvider() {
         }
     }
 
-    private fun actionPendingIntent(context: Context, action: String, reqCode: Int): PendingIntent {
-        val intent = Intent(context, NornirAppWidgetProvider::class.java).apply {
-            this.action = action
+    private fun actionPendingIntent(context: Context, action: String, snapshot: NornirWidgetSnapshot): PendingIntent {
+        // Intent extras alone do not distinguish PendingIntents. Keep stale widgets bound to their own session.
+        val target = Uri.Builder().scheme("nornir").authority("widget").appendQueryParameter("day", snapshot.dayKey)
+        snapshot.sessionId?.let { target.appendQueryParameter("session", it) }
+        snapshot.weeklyPlanId?.let { target.appendQueryParameter("weekly", it) }
+        if (action == ACTION_COMPLETE_SET) {
+            val exercise = snapshot.currentExercise
+            target.appendQueryParameter("exercise", exercise?.id)
+            target.appendQueryParameter("set", exercise?.nextSetIndex.toString())
         }
-        return PendingIntent.getBroadcast(
-            context,
-            reqCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val intent = Intent(context, NornirAppWidgetProvider::class.java).setAction(action).setData(target.build())
+        return PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
     }
 
     private fun openAppPendingIntent(context: Context, target: String, reqCode: Int): PendingIntent {

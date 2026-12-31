@@ -112,6 +112,7 @@ import com.nornir.app.domain.L10n
 import com.nornir.app.domain.WorkoutCalorieEstimator
 import com.nornir.app.domain.WorkoutPlanResolver
 import com.nornir.app.domain.tr
+import com.nornir.app.domain.trPick
 import com.nornir.app.ui.theme.NornirCard
 import com.nornir.app.ui.theme.NornirColors
 import com.nornir.app.ui.theme.tabular
@@ -384,7 +385,7 @@ fun ActiveWorkoutSessionSheet(
                 phase = item.phase,
                 allLogs = sourceLogs,
                 excludingSessionId = currentSession.id,
-                beforeDayKey = currentSession.dayKey
+                throughDayKey = currentSession.dayKey
             )
             val maxLogged = itemLogs.maxOfOrNull { it.setIndex } ?: 0
             val count = max(max(1, item.rows.size), maxLogged)
@@ -788,7 +789,7 @@ fun ActiveWorkoutSessionSheet(
                     }
                     DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
                         DropdownMenuItem(
-                            text = { Text("删除本次训练", color = NornirColors.Coral) },
+                            text = { Text(tr("删除本场训练"), color = NornirColors.Coral) },
                             leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = NornirColors.Coral) },
                             onClick = {
                                 showOverflowMenu = false
@@ -990,7 +991,7 @@ fun ActiveWorkoutSessionSheet(
                         .padding(bottom = 12.dp)
                         .height(52.dp)
                 ) {
-                    Text(tr("结束今日训练"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(trPick("结束本场训练", "結束本場訓練", "Finish session", "この回を終了"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -999,8 +1000,8 @@ fun ActiveWorkoutSessionSheet(
     if (showDeleteSessionConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteSessionConfirm = false },
-            title = { Text("确认删除本次训练？") },
-            text = { Text("将删除「${currentSession.title.ifBlank { "本次训练" }}」及已打卡的所有组数记录，并自动重算个人纪录。") },
+            title = { Text("确认删除本场训练？") },
+            text = { Text("将删除「${currentSession.title.ifBlank { "本场训练" }}」及已打卡的所有组数记录，并自动重算个人纪录。") },
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteSessionConfirm = false
@@ -1033,7 +1034,7 @@ fun ActiveWorkoutSessionSheet(
     if (showPartialFinishDialog) {
         AlertDialog(
             onDismissRequest = { showPartialFinishDialog = false },
-            title = { Text("结束训练？") },
+            title = { Text(trPick("结束本场训练？", "結束本場訓練？", "Finish session?", "この回を終了しますか？")) },
             text = { Text("已完成 $completedExercises/$totalExercises 个动作${if (totalStrengthSets > 0) "，共 $doneStrengthSets 组" else ""}。仅保存已完成的记录，结束后将锁定项目清单。") },
             confirmButton = {
                 TextButton(onClick = { showPartialFinishDialog = false; completeSessionAndClose() }) {
@@ -1048,7 +1049,7 @@ fun ActiveWorkoutSessionSheet(
         AlertDialog(
             onDismissRequest = { showEmptyExitDialog = false },
             title = { Text("还没有训练记录") },
-            text = { Text("退出后保留今天的训练计划，不产生虚假完成记录。") },
+            text = { Text(trPick("退出后，本场训练将恢复为待开始。", "退出後，本場訓練會恢復為待開始。", "This session will return to your planned workouts.", "この回は未開始に戻ります。")) },
             confirmButton = {
                 TextButton(onClick = { showEmptyExitDialog = false; revertToPlannedAndClose() }) {
                     Text("退出训练", fontWeight = FontWeight.Bold, color = NornirColors.Coral)

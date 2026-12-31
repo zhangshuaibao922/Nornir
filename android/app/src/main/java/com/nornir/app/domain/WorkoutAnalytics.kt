@@ -332,16 +332,17 @@ object WorkoutPlanResolver {
         phase: WorkoutPhase,
         allLogs: List<WorkoutSetLogEntity>,
         excludingSessionId: String? = null,
-        beforeDayKey: String? = null
+        throughDayKey: String? = null
     ): List<WorkoutSetLogEntity> {
         val filtered = allLogs.filter { log ->
             log.equipmentKey == equipmentKey &&
                 log.phase == phase &&
                 (excludingSessionId == null || log.sessionId != excludingSessionId) &&
-                (beforeDayKey == null || log.dayKey < beforeDayKey)
+                (throughDayKey == null || log.dayKey <= throughDayKey)
         }
-        val latestDay = filtered.maxOfOrNull { it.dayKey } ?: return emptyList()
-        return filtered.filter { it.dayKey == latestDay }.sortedBy { it.performedAt }
+        val latest = filtered.maxWithOrNull(compareBy({ it.dayKey }, { it.performedAt })) ?: return emptyList()
+        return filtered.filter { it.dayKey == latest.dayKey && it.sessionId == latest.sessionId }
+            .sortedWith(compareBy({ it.setIndex }, { it.performedAt }))
     }
 
     fun buildSessionItems(

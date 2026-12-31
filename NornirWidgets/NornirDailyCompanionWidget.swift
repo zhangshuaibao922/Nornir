@@ -202,7 +202,7 @@ struct NornirDailyCompanionWidgetView: View {
                             .minimumScaleFactor(0.75)
                     }
                     Spacer(minLength: 2)
-                    Button(intent: WidgetSkipRestIntent()) {
+                    Button(intent: WidgetSkipRestIntent(sessionId: snap.sessionId)) {
                         Image(systemName: "forward.end.fill")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(palette.accent)
@@ -216,7 +216,7 @@ struct NornirDailyCompanionWidgetView: View {
 
                 HStack(spacing: 6) {
                     smallWorkoutPrimaryAction(snap: snap)
-                    Button(intent: WidgetExtendRestIntent(addedSeconds: 30)) {
+                    Button(intent: WidgetExtendRestIntent(addedSeconds: 30, sessionId: snap.sessionId)) {
                         Text("+30s")
                             .font(.caption.weight(.bold))
                             .monospacedDigit()
@@ -257,7 +257,7 @@ struct NornirDailyCompanionWidgetView: View {
 
                 HStack(spacing: 6) {
                     smallWorkoutPrimaryAction(snap: snap)
-                    Button(intent: WidgetExtendRestIntent(addedSeconds: 30)) {
+                    Button(intent: WidgetExtendRestIntent(addedSeconds: 30, sessionId: snap.sessionId)) {
                         Text("+30s")
                             .font(.caption.weight(.bold))
                             .monospacedDigit()
@@ -296,19 +296,9 @@ struct NornirDailyCompanionWidgetView: View {
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                Text("\(max(1, snap.exercises.count)) 动作 · \(max(1, snap.totalPlannedSets)) 组")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+                plannedWorkoutDetails(snap)
                 Spacer(minLength: 0)
-                Button(intent: WidgetStartPlannedWorkoutIntent()) {
-                    Label("开始训练", systemImage: "play.fill")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 30)
-                        .background(palette.filledAccent, in: Capsule())
-                }
-                .buttonStyle(.plain)
+                plannedWorkoutAction(snap)
             }
             .frame(maxWidth: .infinity)
 
@@ -372,7 +362,7 @@ struct NornirDailyCompanionWidgetView: View {
                     .background(palette.filledAccent, in: Capsule())
             }
         } else if snap.canQuickAddStrengthSet {
-            Button(intent: WidgetCompleteNextSetIntent()) {
+            Button(intent: WidgetCompleteNextSetIntent(sessionId: snap.sessionId)) {
                 Text("+1组")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.white)
@@ -430,7 +420,7 @@ struct NornirDailyCompanionWidgetView: View {
 
                 HStack(spacing: 8) {
                     mediumWorkoutPrimaryButton(snap: snap)
-                    Button(intent: WidgetExtendRestIntent(addedSeconds: 30)) {
+                    Button(intent: WidgetExtendRestIntent(addedSeconds: 30, sessionId: snap.sessionId)) {
                         Text("+30秒")
                             .font(.caption.weight(.bold))
                             .monospacedDigit()
@@ -439,7 +429,7 @@ struct NornirDailyCompanionWidgetView: View {
                             .background(palette.secondaryButtonBg, in: Capsule())
                     }
                     .buttonStyle(.plain)
-                    Button(intent: WidgetSkipRestIntent()) {
+                    Button(intent: WidgetSkipRestIntent(sessionId: snap.sessionId)) {
                         Text("跳过休息")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.primary)
@@ -479,7 +469,7 @@ struct NornirDailyCompanionWidgetView: View {
 
                 HStack(spacing: 8) {
                     mediumWorkoutPrimaryButton(snap: snap)
-                    Button(intent: WidgetExtendRestIntent(addedSeconds: 30)) {
+                    Button(intent: WidgetExtendRestIntent(addedSeconds: 30, sessionId: snap.sessionId)) {
                         Label("+30秒休息", systemImage: "timer")
                             .font(.caption.weight(.bold))
                             .monospacedDigit()
@@ -546,27 +536,19 @@ struct NornirDailyCompanionWidgetView: View {
                         .font(.headline.weight(.bold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text("\(max(1, snap.exercises.count)) 个动作 · 共 \(max(1, snap.totalPlannedSets)) 组")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
+                    plannedWorkoutDetails(snap)
                     Spacer(minLength: 0)
                     HStack(spacing: 8) {
-                        Button(intent: WidgetStartPlannedWorkoutIntent()) {
-                            Label("开始训练", systemImage: "play.fill")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity, minHeight: 32)
-                                .background(palette.filledAccent, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        Link(destination: URL(string: "nornir://train")!) {
-                            Text("查看")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.accent)
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 32)
-                                .background(palette.secondaryButtonBg, in: Capsule())
+                        plannedWorkoutAction(snap)
+                        if snap.workoutMode != .chooseSession {
+                            Link(destination: entry.state.deepLinkURL) {
+                                Text("查看")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.accent)
+                                    .padding(.horizontal, 14)
+                                    .frame(minHeight: 32)
+                                    .background(palette.secondaryButtonBg, in: Capsule())
+                            }
                         }
                     }
                 }
@@ -686,7 +668,7 @@ struct NornirDailyCompanionWidgetView: View {
                     .background(palette.filledAccent, in: Capsule())
             }
         } else if snap.canQuickAddStrengthSet {
-            Button(intent: WidgetCompleteNextSetIntent()) {
+            Button(intent: WidgetCompleteNextSetIntent(sessionId: snap.sessionId)) {
                 Label("+1 组", systemImage: "plus.circle.fill")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.white)
@@ -706,6 +688,32 @@ struct NornirDailyCompanionWidgetView: View {
     }
 
     // MARK: - Shared Reusable Subviews
+
+    @ViewBuilder
+    private func plannedWorkoutDetails(_ snap: NornirWidgetSnapshot) -> some View {
+        if !snap.exercises.isEmpty {
+            Text("\(snap.exercises.count) 个动作 · \(snap.totalPlannedSets) 组")
+                .font(family == .systemSmall ? .caption2 : .caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+    }
+
+    @ViewBuilder
+    private func plannedWorkoutAction(_ snap: NornirWidgetSnapshot) -> some View {
+        let choose = snap.workoutMode == .chooseSession
+        let label = Label(choose ? "选择训练" : "开始训练", systemImage: choose ? "list.bullet" : "play.fill")
+            .font(.caption.weight(.bold))
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: family == .systemSmall ? 30 : 32)
+            .background(palette.filledAccent, in: Capsule())
+        if choose {
+            Link(destination: entry.state.deepLinkURL) { label }
+        } else {
+            Button(intent: WidgetStartPlannedWorkoutIntent(sessionId: snap.sessionId)) { label }
+                .buttonStyle(.plain)
+        }
+    }
 
     private func mascotView(pose: NonoMascotPose, size: CGFloat) -> some View {
         Image(pose.assetName)

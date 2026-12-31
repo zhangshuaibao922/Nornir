@@ -350,7 +350,7 @@ struct ActiveWorkoutSessionSheet: View {
                         .accessibilityLabel("新增动作")
 
                         Menu {
-                            Button("删除本次训练", systemImage: "trash", role: .destructive) {
+                            Button("删除本场训练", systemImage: "trash", role: .destructive) {
                                 focusedField = nil
                                 showDeleteSessionConfirm = true
                             }
@@ -410,7 +410,7 @@ struct ActiveWorkoutSessionSheet: View {
                 }
             }
             .confirmationDialog(
-                "结束训练？",
+                L10n.pick(zhHans: "结束本场训练？", zhHant: "結束本場訓練？", en: "Finish this session?", ja: "このトレーニングを終了しますか？"),
                 isPresented: $showPartialFinishConfirm,
                 titleVisibility: .visible
             ) {
@@ -431,10 +431,15 @@ struct ActiveWorkoutSessionSheet: View {
                 }
                 Button("返回训练", role: .cancel) {}
             } message: {
-                Text("退出后保留今天的训练计划，不产生虚假完成记录。")
+                Text(L10n.pick(
+                    zhHans: "退出后保留本场计划，不标记为已完成。",
+                    zhHant: "退出後保留本場計畫，不標記為已完成。",
+                    en: "This session will stay in your plan without being marked complete.",
+                    ja: "今回の予定は完了にせず、そのまま残します。"
+                ))
             }
             .confirmationDialog(
-                "确认删除本次训练？",
+                L10n.pick(zhHans: "删除本场训练？", zhHant: "刪除本場訓練？", en: "Delete this session?", ja: "このトレーニングを削除しますか？"),
                 isPresented: $showDeleteSessionConfirm,
                 titleVisibility: .visible
             ) {
@@ -443,7 +448,12 @@ struct ActiveWorkoutSessionSheet: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("将彻底删除本次训练及已记录的组数据，并重新计算个人纪录。")
+                Text(L10n.pick(
+                    zhHans: "将删除本场训练及其组记录，重新计算个人纪录。其他场次不受影响。",
+                    zhHant: "將刪除本場訓練及其組記錄，重新計算個人紀錄。其他場次不受影響。",
+                    en: "This session and its sets will be deleted. Personal records will be recalculated. Other sessions will stay intact.",
+                    ja: "このトレーニングとセット記録を削除し、自己ベストを再計算します。他のトレーニングには影響しません。"
+                ))
             }
             .sensoryFeedback(.success, trigger: completedTick)
             .sensoryFeedback(.impact(flexibility: .soft), trigger: stepTick)
@@ -1003,7 +1013,7 @@ struct ActiveWorkoutSessionSheet: View {
                 focusedField = nil
                 handleFinishTap()
             } label: {
-                Text("结束今日训练")
+                Text(L10n.pick(zhHans: "结束本场训练", zhHant: "結束本場訓練", en: "Finish Session", ja: "トレーニングを終了"))
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 24)
             }
@@ -1052,7 +1062,7 @@ struct ActiveWorkoutSessionSheet: View {
                 phase: item.phase,
                 allLogs: allLogs,
                 excludingSessionId: session.id,
-                beforeDayKey: session.dayKey
+                throughDayKey: session.dayKey
             )
 
             let maxLoggedIndex = itemLogs.map(\.setIndex).max() ?? 0
@@ -1154,7 +1164,7 @@ struct ActiveWorkoutSessionSheet: View {
                     phase: item.phase,
                     allLogs: allLogs,
                     excludingSessionId: session.id,
-                    beforeDayKey: session.dayKey
+                    throughDayKey: session.dayKey
                 )
                 let rowsUI = item.rows.enumerated().map { idx, row in
                     let prevRef = idx < prevSets.count ? prevSets[idx] : prevSets.last

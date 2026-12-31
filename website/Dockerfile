@@ -2,7 +2,7 @@ FROM node:20-slim
 
 WORKDIR /app
 
-COPY --chown=node:node package.json server.mjs index.html styles.css app.js robots.txt ./
+COPY --chown=node:node package.json server.mjs index.html privacy.html support.html styles.css app.js robots.txt ./
 COPY --chown=node:node assets ./assets
 COPY --chown=node:node downloads ./downloads
 

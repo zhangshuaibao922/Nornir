@@ -150,11 +150,15 @@ final class BodyMetricRecord {
         unit == "jin" ? weightKg * 2.0 : weightKg
     }
 
+    static func formatValue(_ value: Double) -> String {
+        value.formatted(.number.grouping(.never).precision(.fractionLength(1...2)))
+    }
+
     func formattedWeight(unit: String) -> String {
         guard weightKg > 0 else { return "—" }
         let val = displayWeight(unit: unit)
         let suffix = unit == "jin" ? "斤" : "kg"
-        return String(format: "%.1f %@", val, suffix)
+        return Self.formatValue(val) + " " + suffix
     }
 
     var formattedBodyFat: String {

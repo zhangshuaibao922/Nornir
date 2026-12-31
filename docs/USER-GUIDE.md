@@ -1,29 +1,43 @@
-# Nornir（诺伦）使用与上架傻瓜指南
+# Nornir（诺伦）使用与上架指南
 
-本文档面向非程序员，带你从「装到自己 iPhone 上免费试玩」一路走到「开启免手动记账、云端添加健身器械、正式上架 App Store」。
+第 2 节介绍 iOS 与 Android 的训练和身体记录。iPhone 安装与上架见下文，Android 安装见[直装 APK 指南](ANDROID-PLAY-GUIDE.md)。
 
 ---
 
-## 一、如何免费装到自己的 iPhone 上试玩（3 步，不花一分钱）
+## 一、通过 Xcode 安装到 iPhone
 
 1. 双击打开仓库根目录的工程文件：`Nornir.xcodeproj`。
-2. 在 Xcode 左侧点击最顶部的蓝色 **Nornir** 图标 → 选 **TARGETS → Nornir** → 点顶部 **Signing & Capabilities** 标签：
-   - 勾选 **Automatically manage signing**；
-   - **Team** 下拉框选你自己的 Apple ID（如果没有，先点 Xcode 左上角 `Xcode → Settings → Accounts` 登录你的普通 Apple ID，完全免费）；
-   - 把 **Bundle Identifier** 改成全球唯一字符串（例如 `com.你的拼音名.nornir`）。
+2. 在 **Signing & Capabilities** 核对主应用和组件的签名。团队需要具备工程使用的 iCloud、HealthKit 与 App Groups 等权限。如果只想体验，可请开发者提供 [TestFlight](TESTFLIGHT-GUIDE.md) 邀请。
 3. 用数据线连上你的 iPhone（需升级到 iOS 26+），在 Xcode 顶部设备栏选你的 iPhone，点左上角 **▶（运行）** 按钮！
    - 首次装到手机上，iPhone 会提示“未受信任的开发者”，在手机打开 **设置 → 通用 → VPN 与设备管理** 点一下“信任”即可打开 Nornir。
 
 ---
 
-## 二、AI 助手与拍照算卡路里：30 秒配置 Key
+## 二、训练、身体记录与可选的 AI 助手
+
+不填 API Key 也可以安排训练、记录体重、手动或扫码记餐，以及用本地 OCR 识别账单。首次查询未缓存的食品条码可能需要联网。
+
+### 同一天安排多场训练
+
+1. 在「训练」选好日期，点「新建训练」。例如早上已有「肩部力量」，再新建「晚间有氧」并点「存为计划」，当天会分别显示两场。
+2. 力量动作有多组时，点「逐组调整」设置每组的重量和次数。修改只影响本场。已有训练进行中时仍可保存下一场，先结束当前场次才能开练下一场。
+3. 同日有多场时，在训练页按场次修改、开始或删除。调整本周某一天的安排会保留以后每周的重复规则。
+
+### 修改体重
+
+在「训练 → 身体」点「最新体重」，或打开一条历史记录，点「编辑体重」。只改体重会保留原测量时间、备注、照片和体脂数据。另一次测量请点「记体重」新增。
+
+修改体重不会替换已写入 Apple 健康的原记录。通过助手修改餐食也不会自动更新 Apple 健康或 Health Connect 的旧样本。手动重新同步前请先核对原记录，以免重复。
+
+### 启用 AI 助手与拍照识别
 
 1. 打开 Nornir，点右上角 **⚙️ 设置**。
-2. 在 **AI 助手与智能识别（自带 Key）** 中选择：
+2. 在 **AI 服务配置** 中选择服务商，填写自己的 API Key。
    - **OpenAI**：默认已填好 `https://api.openai.com/v1` 和 `gpt-4.1-mini`，粘贴 API Key 即可同时支持 AI 助手（语音/文字/发图 + 全量工具读写）与拍照算卡路里。
    - **DeepSeek**：默认已填好 `https://api.deepseek.com/v1` 和 `deepseek-chat`（官方 API 为纯文本模型，如需拍照识图可在兼容网关下单独填写「识图专用模型」或切换支持视觉的服务商）。
    - **豆包 · 火山方舟**：默认已填好 `https://ark.cn-beijing.volces.com/api/v3`，粘贴火山方舟 API Key，并在模型栏填入视觉模型名或推理接入点 ID（`ep-xxxx`）；也可单独指定「识图专用模型」。
-3. 点 **测试对话、工具调用与识图**，确认三项绿色通过后即可使用！
+3. 点 **测试对话、工具调用与识图**，检查所需功能。拍照识别需要支持图片的模型。
+4. 首次使用助手时，先核对弹窗里的服务商和域名。经你同意，设备会将消息、图片和请求所需的训练、身体、饮食或账单数据直接发给该服务商。在 **设置 → 数据访问权限** 可逐项关闭模块。让助手删除记录时，还需在本机确认。
 
 ---
 
@@ -55,11 +69,7 @@
 
 ## 四、如何在云端后台免费新增健身房器械（面向全体用户）
 
-当你开通苹果开发者账号（¥688/年）准备上架 App Store 后：
-
-1. 在 Xcode → **Signing & Capabilities** 点左上角 **+ Capability**，添加：
-   - **iCloud** → 勾选 **CloudKit**（自动生成容器 `iCloud.你的BundleID`），同时把 `Nornir/Resources/Info.plist` 中的 **`NornirCloudKitEnabled`** 从 `NO` 改为 **`YES`**（个人账单/饮食/训练立即开启 iCloud 私有同步，同时解锁公共器械库！）
-   - **HealthKit**（工程已内置 `Nornir/Resources/Nornir.entitlements` 声明 `com.apple.developer.healthkit`，开启 Apple 开发者账号签名后重装即可解锁 Apple 健康餐食与身体数据同步；若此前拒绝过授权，可在 iPhone「健康 App → 右上角头像 → App → Nornir」重新开启写入开关）
+1. 在 Xcode 的 **Signing & Capabilities** 核对团队、iCloud 容器和 CloudKit 权限。工程已默认启用 `NornirCloudKitEnabled`。个人记录使用私有数据库，未登录 iCloud 或云端容器初始化失败时使用本地存储。器械目录使用公共数据库。
 2. 打开苹果官方免费云端后台：**CloudKit Console**（`icloud.developer.apple.com`）→ 选择你的 Nornir 容器 → **Database → Public Database**。
 3. 新增任意一条类型为 **`NornirGymEquipment`** 的记录，填好字段：
    - `name`（字符串，如：`悍马机斜推胸`）
@@ -67,12 +77,11 @@
    - `defaultUnit`（如 `kg`）
    - `defaultIncrement`（数字，如 `5`）
    - `isArchived`（整数，`0` 启用，`1` 停用下架但保留用户历史记录）
-4. 保存后，所有 App Store 用户的 Nornir 下次打开（或在「器械库」点同步）即可零发版拉取到新器械！
+4. 修改生产环境前按[发版手册](RELEASE-UPDATE-GUIDE.md)确认。iOS 用户可在下次同步时获取新器械，Android 内置器械库另按[Android 指南](ANDROID-PLAY-GUIDE.md)更新。
 
 ---
 
-## 五、上架 App Store 审核防踩坑清单（已全部内置兼容）
+## 五、App Store 提审前核对
 
-- **Guideline 2.1（审核可用性）**：不填 AI Key 也能正常使用全部训练日历、手动/条码记餐与本地 OCR 记账；提交审核时在 App Review Notes 里附一个低限额测试 Key 供审核员测试拍照识图（审核通过后立刻作废）。
-- **Guideline 5.1.1/5.1.2（隐私透明）**：App 首次拍照发往第三方 AI 前已内置明确的用户知情同意弹窗；App Store 隐私营养标签选「不收集用户数据」。
-- **Guideline 3.1.1（支付规范）**：设置页不含任何外部购买 API Key 的跳转链接，完全合规。
+- 在 App Review Notes 中列出无 Key 的操作路径、可选 AI 授权步骤和 Apple 健康写入范围。注明体脂与营养估算仅供日常记录参考。
+- 按当前版本实际发送的数据、服务商用途与保留方式核对隐私政策和 App Store 隐私标签。核对助手的授权模块、图片识别、账单识别和条码查询。

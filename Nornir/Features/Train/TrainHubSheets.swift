@@ -5,6 +5,7 @@ import SwiftUI
 
 struct WorkoutTaskBuilderSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.modelContext) private var modelContext
 
     @Query(sort: \EquipmentCategory.sortOrder) private var categories: [EquipmentCategory]
@@ -18,13 +19,15 @@ struct WorkoutTaskBuilderSheet: View {
     let prefillTitle: String
     let prefillTemplateKey: String?
     let prefillItems: [WorkoutSessionItem]
-    let isAdditionalSessionToday: Bool
+    let isEditingWeeklyPlan: Bool
+    let accompanyingPlan: WorkoutSession?
     let onStartSession: (WorkoutSession) -> Void
 
     @State private var title: String = ""
     @State private var templateKey: String? = nil
     @State private var items: [WorkoutSessionItem] = []
     @State private var didInitialize = false
+    @State private var expandedItems: Set<UUID> = []
 
     @State private var showExercisePicker = false
     @State private var pendingTemplateForChoice: WorkoutTemplate? = nil
@@ -36,10 +39,6 @@ struct WorkoutTaskBuilderSheet: View {
         DayKeyFormatter.dayKey(for: targetDate)
     }
 
-    private var isToday: Bool {
-        Calendar.current.isDateInToday(targetDate)
-    }
-
     private var hasActiveSessionElsewhere: Bool {
         allSessions.contains { sess in
             sess.status == .inProgress && sess.id != existingSession?.id
@@ -47,11 +46,10 @@ struct WorkoutTaskBuilderSheet: View {
     }
 
     private var navigationTitleText: String {
-        if isAdditionalSessionToday { return "新建一场训练" }
-        if existingSession != nil {
-            return isToday ? "调整今日训练" : "调整 \(DayKeyFormatter.monthDayLabel(for: targetDate)) 训练"
+        if existingSession != nil || isEditingWeeklyPlan {
+            return L10n.pick(zhHans: "调整本场训练", zhHant: "調整本場訓練", en: "Edit Workout", ja: "ワークアウトを編集")
         }
-        return isToday ? "新建今日训练" : "新建 \(DayKeyFormatter.monthDayLabel(for: targetDate)) 训练"
+        return L10n.t("新建训练")
     }
 
     private var equipmentByKey: [String: GymEquipment] {
@@ -178,7 +176,7 @@ struct WorkoutTaskBuilderSheet: View {
                         .monospacedDigit()
                 } footer: {
                     if !items.isEmpty {
-                        Text("行内可直接微调组数、次数或时长；左滑移除，长按拖动排序。仅影响本次任务，不改动原模板。")
+                        Text("左滑移除动作，长按拖动排序。调整只对本场生效。")
                     }
                 }
 
@@ -210,7 +208,7 @@ struct WorkoutTaskBuilderSheet: View {
                             startTask()
                         }
                     } label: {
-                        Text(hasActiveSessionElsewhere ? "存为待开始计划" : "开始执行训练")
+                        Text(hasActiveSessionElsewhere ? L10n.t("存为待开始计划") : L10n.pick(zhHans: "开始本场", zhHant: "開始本場", en: "Start Workout", ja: "このワークアウトを開始"))
                             .font(.headline)
                             .frame(maxWidth: .infinity, minHeight: 24)
                     }
@@ -227,6 +225,7 @@ struct WorkoutTaskBuilderSheet: View {
                 .background(.bar)
             }
             .navigationTitle(navigationTitleText)
+            .navigationSubtitle(DayKeyFormatter.monthDayLabel(for: targetDate))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -361,56 +360,101 @@ struct WorkoutTaskBuilderSheet: View {
                     )
                 }
             } else {
-                let setsCount = item.targetSetsCount
-                let defaultReps = item.rows.first?.reps ?? 10
-                let defaultWeight = item.rows.first?.weight ?? 0
-
-                HStack(spacing: 8) {
+                let expanded = expandedItems.contains(item.id)
+                HStack {
                     compactStepperPill(
-                        label: "\(setsCount) 组",
-                        canDecrease: setsCount > 1,
-                        canIncrease: setsCount < 10,
+                        label: "\(item.targetSetsCount) \(L10n.t("组"))",
+                        canDecrease: item.targetSetsCount > 1,
+                        canIncrease: item.targetSetsCount < 10,
                         onDecrease: { adjustStrengthSets(at: idx, delta: -1) },
                         onIncrease: { adjustStrengthSets(at: idx, delta: 1) }
                     )
-
-                    compactStepperPill(
-                        label: "\(defaultReps) 次",
-                        canDecrease: defaultReps > 1,
-                        canIncrease: defaultReps < 50,
-                        onDecrease: { adjustStrengthReps(at: idx, delta: -1) },
-                        onIncrease: { adjustStrengthReps(at: idx, delta: 1) }
-                    )
-
-                    Spacer(minLength: 4)
-
-                    HStack(spacing: 3) {
-                        TextField(
-                            "0",
-                            value: Binding(
-                                get: { items.indices.contains(idx) ? (items[idx].rows.first?.weight ?? 0) : defaultWeight },
-                                set: { newW in setStrengthWeight(at: idx, weight: max(0, newW)) }
-                            ),
-                            format: .number
-                        )
-                        .keyboardType(.decimalPad)
-                        .multilineTextAlignment(.trailing)
-                        .font(.subheadline.weight(.semibold))
-                        .monospacedDigit()
-                        .focused($isFieldFocused)
-                        .frame(width: 46)
-
-                        Text(item.unit)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    Spacer()
+                    if item.rows.count > 1 {
+                        Button {
+                            withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) {
+                                if expanded {
+                                    expandedItems.remove(item.id)
+                                } else {
+                                    expandedItems.insert(item.id)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(expanded ? L10n.t("收起") : L10n.pick(
+                                    zhHans: "逐组调整", zhHant: "逐組調整", en: "Edit Sets", ja: "セット別に編集"
+                                ))
+                                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(NornirTheme.trainAccent)
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(Color(.tertiarySystemGroupedBackground), in: Capsule())
+                }
+                if expanded {
+                    ForEach(item.rows.indices, id: \.self) { index in
+                        strengthRow(item: item, at: idx, set: index)
+                    }
+                } else if !item.hasUniformSets {
+                    Text(item.rows.map { "\(WorkoutSetLog.cleanNumber($0.weight)) \(item.unit) × \($0.reps)" }
+                        .joined(separator: "  ·  "))
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                } else if !item.rows.isEmpty {
+                    strengthRow(item: item, at: idx, set: nil)
                 }
             }
         }
         .padding(.vertical, 4)
+    }
+
+    private func strengthRow(item: WorkoutSessionItem, at idx: Int, set index: Int?) -> some View {
+        let row = item.rows[index ?? 0]
+        func update(_ newRow: WorkoutSessionRow) {
+            if let index {
+                items[idx].rows[index] = newRow
+            } else {
+                items[idx].rows = Array(repeating: newRow, count: item.rows.count)
+            }
+        }
+        return HStack(spacing: 8) {
+            Text(index.map { L10n.pick(zhHans: "第 \($0 + 1) 组", zhHant: "第 \($0 + 1) 組",
+                                       en: "Set \($0 + 1)", ja: "\($0 + 1) セット") }
+                 ?? L10n.pick(zhHans: "每组", zhHant: "每組", en: "Each", ja: "各セット"))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            HStack(spacing: 4) {
+                TextField("0", value: Binding(
+                    get: { row.weight },
+                    set: { update(WorkoutSessionRow(weight: max(0, $0), reps: row.reps)) }
+                ), format: .number)
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+                .focused($isFieldFocused)
+                .frame(width: 52, height: 44)
+                .accessibilityLabel(L10n.t("重量"))
+                Text(item.unit)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .font(.subheadline.weight(.semibold))
+            .monospacedDigit()
+            .padding(.horizontal, 10)
+            .background(Color(.tertiarySystemGroupedBackground), in: Capsule())
+
+            compactStepperPill(
+                label: "\(row.reps) \(L10n.t("次"))",
+                canDecrease: row.reps > 1,
+                canIncrease: row.reps < 50,
+                onDecrease: { update(WorkoutSessionRow(weight: row.weight, reps: row.reps - 1)) },
+                onIncrease: { update(WorkoutSessionRow(weight: row.weight, reps: row.reps + 1)) }
+            )
+        }
     }
 
     private func compactStepperPill(
@@ -425,7 +469,7 @@ struct WorkoutTaskBuilderSheet: View {
                 Image(systemName: "minus")
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(canDecrease ? Color.primary : Color(.quaternaryLabel))
-                    .frame(width: 26, height: 28)
+                    .frame(width: 40, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -441,7 +485,7 @@ struct WorkoutTaskBuilderSheet: View {
                 Image(systemName: "plus")
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(canIncrease ? Color.primary : Color(.quaternaryLabel))
-                    .frame(width: 26, height: 28)
+                    .frame(width: 40, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -461,19 +505,6 @@ struct WorkoutTaskBuilderSheet: View {
             items[idx].rows = Array(current.prefix(nextCount))
         }
         hapticTick += 1
-    }
-
-    private func adjustStrengthReps(at idx: Int, delta: Int) {
-        guard items.indices.contains(idx) else { return }
-        let base = items[idx].rows.first?.reps ?? 10
-        let nextReps = max(1, min(50, base + delta))
-        items[idx].rows = items[idx].rows.map { WorkoutSessionRow(weight: $0.weight, reps: nextReps) }
-        hapticTick += 1
-    }
-
-    private func setStrengthWeight(at idx: Int, weight: Double) {
-        guard items.indices.contains(idx) else { return }
-        items[idx].rows = items[idx].rows.map { WorkoutSessionRow(weight: weight, reps: $0.reps) }
     }
 
     private func updateTimedMinutes(at idx: Int, delta: Int) {
@@ -535,6 +566,11 @@ struct WorkoutTaskBuilderSheet: View {
             startedAt: status == .inProgress ? now : nil,
             updatedAt: now
         )
+        // Only persist the projected weekly plan when the additional session is committed.
+        if let accompanyingPlan { modelContext.insert(accompanyingPlan) }
+        if accompanyingPlan != nil || isEditingWeeklyPlan {
+            WorkoutPlanResolver.clearOccurrence(on: targetDate, in: modelContext)
+        }
         modelContext.insert(created)
         try? modelContext.save()
         return created
@@ -560,8 +596,6 @@ private struct DayPlanDraft: Equatable {
     var title: String = ""
     var templateKey: String? = nil
     var isRestDay: Bool = false
-    var preservesCustomSession: Bool = false
-    var customSessionId: UUID? = nil
     var customActionSummary: String? = nil
 
     var displayText: String {
@@ -591,7 +625,7 @@ struct WeeklyPlanEditorSheet: View {
 
     @State private var scope: WeeklyPlanScope = .thisWeek
     @State private var drafts: [Int: DayPlanDraft] = [:]
-    @State private var didInitialize = false
+    @State private var clearThisWeek = false
     @State private var hapticTick: Int = 0
 
     private var weekDates: [Date] {
@@ -604,6 +638,13 @@ struct WeeklyPlanEditorSheet: View {
 
     private func dayActualSummary(for dk: String) -> (isInProgress: Bool, isCompleted: Bool, title: String, detail: String?) {
         let daySessions = allSessions.filter { $0.dayKey == dk }
+        if daySessions.count > 1 {
+            let active = daySessions.contains { $0.status == .inProgress }
+            let done = daySessions.allSatisfy { $0.status == .completed }
+            let title = daySessions.allSatisfy { $0.status == .planned }
+                ? "\(daySessions.count) 场独立计划" : "\(daySessions.count) 场训练"
+            return (active, done, title, "请在训练页逐场调整")
+        }
         if let active = daySessions.first(where: { $0.status == .inProgress }) {
             let t = active.title.trimmingCharacters(in: .whitespacesAndNewlines)
             return (true, false, t.isEmpty ? "训练中" : t, "进行中")
@@ -624,7 +665,7 @@ struct WeeklyPlanEditorSheet: View {
     private func isDayLockedInCurrentScope(_ dk: String) -> Bool {
         guard scope == .thisWeek else { return false }
         let info = dayActualSummary(for: dk)
-        return info.isCompleted || info.isInProgress
+        return !info.title.isEmpty
     }
 
     var body: some View {
@@ -642,8 +683,12 @@ struct WeeklyPlanEditorSheet: View {
                             presetChip(title: "推拉腿三分化", subtitle: "一三五") {
                                 applyPPLPreset()
                             }
-                            presetChip(title: "清空本周", subtitle: nil, isDestructive: true) {
-                                clearUncompletedDays()
+                            if scope == .thisWeek {
+                                presetChip(title: "清空本周", subtitle: nil, isDestructive: true) {
+                                    clearThisWeek = true
+                                    drafts.removeAll()
+                                    hapticTick += 1
+                                }
                             }
                         }
                     }
@@ -657,8 +702,8 @@ struct WeeklyPlanEditorSheet: View {
                         let weekday = idx + 1
                         let dk = DayKeyFormatter.dayKey(for: date)
                         let actual = dayActualSummary(for: dk)
-                        let isLocked = isDayLockedInCurrentScope(dk)
-                        let draft = drafts[weekday] ?? DayPlanDraft()
+                        let isLocked = scope == .thisWeek && !actual.title.isEmpty
+                        let draft = drafts[weekday] ?? displayedPlan(on: date)
 
                         HStack(spacing: 10) {
                             Text(DayKeyFormatter.weekdayFullLabel(for: weekday))
@@ -692,7 +737,7 @@ struct WeeklyPlanEditorSheet: View {
                                                 .monospacedDigit()
                                         }
                                     }
-                                    Image(systemName: actual.isInProgress ? "circle.dashed" : "checkmark.circle.fill")
+                                    Image(systemName: actual.isInProgress ? "circle.dashed" : actual.isCompleted ? "checkmark.circle.fill" : "list.bullet")
                                         .font(.subheadline)
                                         .foregroundStyle(NornirTheme.trainAccent)
                                 }
@@ -706,7 +751,7 @@ struct WeeklyPlanEditorSheet: View {
                                             } label: {
                                                 HStack {
                                                     Text(tpl.name)
-                                                    if !draft.isRestDay && !draft.preservesCustomSession && draft.templateKey == tpl.remoteKey {
+                                                    if !draft.isRestDay && draft.customActionSummary == nil && draft.templateKey == tpl.remoteKey {
                                                         Image(systemName: "checkmark")
                                                     }
                                                 }
@@ -755,8 +800,8 @@ struct WeeklyPlanEditorSheet: View {
                 } footer: {
                     Text(
                         scope == .thisWeek
-                            ? "单日新建/调整的训练会同步显示在这里；已完成的计划内外实练记录自动锁定，修改或清空本周不会误删。"
-                            : "设为每周重复后，将作为每周固定排期生效；本周已完成的实练记录不受影响。"
+                            ? "同日多场训练请回到训练页逐场调整。已开始或完成的训练不受本周排期影响。"
+                            : "每周重复从本周起生效，已单独创建的场次会保留。"
                     )
                 }
 
@@ -783,12 +828,6 @@ struct WeeklyPlanEditorSheet: View {
                         dismiss()
                     }
                     .fontWeight(.semibold)
-                }
-            }
-            .onAppear {
-                if !didInitialize {
-                    didInitialize = true
-                    loadInitialDrafts()
                 }
             }
             .sensoryFeedback(.impact(flexibility: .soft), trigger: hapticTick)
@@ -819,51 +858,23 @@ struct WeeklyPlanEditorSheet: View {
         .buttonStyle(.plain)
     }
 
-    private func loadInitialDrafts() {
-        let templatesByKey = Dictionary(uniqueKeysWithValues: templates.map { ($0.remoteKey, $0) })
-        var map: [Int: DayPlanDraft] = [:]
-        for (idx, date) in weekDates.enumerated() {
-            let weekday = idx + 1
-            let dk = DayKeyFormatter.dayKey(for: date)
-
-            // Sync day-specific planned WorkoutSessions cleanly while protecting multi-session days
-            let dayPlannedSessions = allSessions
-                .filter { $0.dayKey == dk && $0.status == .planned }
-                .sorted { $0.updatedAt < $1.updatedAt }
-            if dayPlannedSessions.count > 1 {
-                map[weekday] = DayPlanDraft(
-                    title: "\(dayPlannedSessions.count) 场独立计划",
-                    templateKey: nil,
-                    isRestDay: false,
-                    preservesCustomSession: true,
-                    customSessionId: nil,
-                    customActionSummary: "单日多场 · 独立管理"
+    // Display inherited rules and individual sessions without writing them back as weekly rules.
+    private func displayedPlan(on date: Date) -> DayPlanDraft {
+        if scope == .thisWeek {
+            if clearThisWeek { return DayPlanDraft() }
+            let key = DayKeyFormatter.dayKey(for: date)
+            if let session = allSessions.first(where: { $0.dayKey == key && $0.status == .planned }) {
+                let template = templates.first { $0.remoteKey == session.templateKey }
+                let count = session.plannedItems.count
+                return DayPlanDraft(
+                    title: session.title.isEmpty ? (template?.name ?? "单日训练") : session.title,
+                    customActionSummary: count > 0 ? "单日排期 · \(count) 个动作" : "单日排期"
                 )
-            } else if let plannedSession = dayPlannedSessions.first {
-                let tplName = plannedSession.templateKey.flatMap { templatesByKey[$0]?.name }
-                let resolvedTitle = !plannedSession.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? plannedSession.title
-                    : (tplName ?? "单日训练")
-                let itemCount = plannedSession.plannedItems.count
-                map[weekday] = DayPlanDraft(
-                    title: resolvedTitle,
-                    templateKey: plannedSession.templateKey,
-                    isRestDay: false,
-                    preservesCustomSession: true,
-                    customSessionId: plannedSession.id,
-                    customActionSummary: itemCount > 0 ? "单日排期 · \(itemCount)动作" : "单日排期"
-                )
-            } else if let resolved = WorkoutPlanResolver.resolveWeeklyEntry(for: date, entries: existingEntries) {
-                map[weekday] = DayPlanDraft(
-                    title: resolved.title,
-                    templateKey: resolved.templateKey,
-                    isRestDay: resolved.isRestDay
-                )
-            } else {
-                map[weekday] = DayPlanDraft()
             }
         }
-        drafts = map
+        let entries = scope == .thisWeek ? existingEntries : existingEntries.filter(\.repeatsWeekly)
+        guard let plan = WorkoutPlanResolver.resolveWeeklyEntry(for: date, entries: entries) else { return DayPlanDraft() }
+        return DayPlanDraft(title: plan.title, templateKey: plan.templateKey, isRestDay: plan.isRestDay)
     }
 
     private func applyBeginnerThreeDayPreset() {
@@ -909,17 +920,6 @@ struct WeeklyPlanEditorSheet: View {
         hapticTick += 1
     }
 
-    private func clearUncompletedDays() {
-        var updated = drafts
-        for (idx, date) in weekDates.enumerated() {
-            let weekday = idx + 1
-            if isDayLockedInCurrentScope(DayKeyFormatter.dayKey(for: date)) { continue }
-            updated[weekday] = DayPlanDraft()
-        }
-        drafts = updated
-        hapticTick += 1
-    }
-
     private func saveWeeklyPlan() {
         let repeats = (scope == .repeatsWeekly)
         let now = Date()
@@ -929,20 +929,15 @@ struct WeeklyPlanEditorSheet: View {
             let dk = DayKeyFormatter.dayKey(for: date)
             if isDayLockedInCurrentScope(dk) { continue }
 
-            let draft = drafts[weekday] ?? DayPlanDraft()
-
-            // Only delete a single stale planned session if the user explicitly replaced/cleared it;
-            // NEVER bulk-wipe standalone multi-session planned items!
-            if !draft.preservesCustomSession {
-                let dayPlanned = allSessions.filter { $0.dayKey == dk && $0.status == .planned }
-                if dayPlanned.count == 1, let single = dayPlanned.first {
-                    modelContext.delete(single)
-                }
+            guard let draft = drafts[weekday] ?? (clearThisWeek && !repeats ? DayPlanDraft() : nil) else { continue }
+            let daySessions = allSessions.filter { $0.dayKey == dk }
+            if !repeats, daySessions.count == 1, let single = daySessions.first, single.status == .planned {
+                modelContext.delete(single)
             }
 
             if repeats {
                 let singleOverrides = existingEntries.filter {
-                    !$0.repeatsWeekly && $0.weekStartKey == weekStartKey && $0.weekday == weekday
+                    daySessions.isEmpty && !$0.repeatsWeekly && $0.weekStartKey == weekStartKey && $0.weekday == weekday
                 }
                 for item in singleOverrides {
                     modelContext.delete(item)

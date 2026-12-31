@@ -1,9 +1,12 @@
 # Nornir（诺伦）官方 Web 站点与安全上云指南
 
 本目录包含 Nornir（诺伦）采用 Apple 设计语言构建的官方介绍与下载站点（已绑定自定义域名 `https://nornir-app.cloud.run`，对应 Cloud Run 服务 `nornir-web` / 项目 `proud-alpha-43zd3` / 区域 `us-east1`），内置：
-- **44 秒 1080p 官方宣传片**（`assets/nornir-promo.mp4` + WWDC 分屏封面 `assets/nornir-promo-poster.jpg`，`preload="metadata"` 省流 + HTTP `206` 分段播放 + 7 章节快速跳转）；
+- **26 秒官方宣传片**。`assets/nornir-promo.mp4` 为 1080p、60 帧/秒，配套封面为 `assets/nornir-promo-poster.jpg`。视频使用 `preload="metadata"` 和 HTTP `206` 分段播放。六个章节从 0、2、8、14、20、23 秒开始，依次为开场、训练、饮食、账单、三屏合展和片尾。
+- **三组 iPhone 界面截图**。`assets/screen-*.png` 包含训练、饮食、账单的浅色和深色版本，随官网主题切换。
 - **中英双语隐私政策与技术支持页**（`privacy.html` / `/privacy` 与 `support.html` / `/support`，供 App Store Connect 与 Google Play 直接引用）；
-- **精简签名版 Android 安装包**（`downloads/Nornir-Android-v1.0.0.apk`，`31.6 MB`）及 iOS TestFlight 公开测试链接（`https://testflight.apple.com/join/u5xUnBT6`）与 App Store 弹窗。
+- **Android 直装包** `downloads/Nornir-Android-v1.0.0.apk`（v1.0.0，versionCode 2，34.9 MB）。iOS 保留 TestFlight 公开测试链接（`https://testflight.apple.com/join/u5xUnBT6`）与 App Store 进度弹窗。
+
+更新同名资源时，在 `index.html` 同步修改引用地址的版本参数，避免旧缓存与新页面混用。本次视频、封面、截图和 `app.js` 使用 `?v=3`，APK 使用 `?v=2`。
 
 ## 一、如何一键部署到 Google Cloud（Antigravity 远程 Agent 免绑卡方案）
 

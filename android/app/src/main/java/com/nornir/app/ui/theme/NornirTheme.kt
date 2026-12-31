@@ -1,8 +1,28 @@
 package com.nornir.app.ui.theme
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import com.nornir.app.domain.LocalAppLanguage
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.nornir.app.domain.DayKeyFormatter
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.time.YearMonth
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -26,6 +46,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -59,6 +81,7 @@ import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Rowing
 import androidx.compose.material.icons.rounded.SelfImprovement
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.ShoppingBasket
 import androidx.compose.material.icons.rounded.South
@@ -69,8 +92,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -80,18 +106,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import com.nornir.app.data.local.ExpenseCategory
 import com.nornir.app.data.local.MealType
+import com.nornir.app.domain.tr
 
 object NornirColors {
     // Snapshot-backed dark mode flag updated inside NornirTheme so all colors adapt live like iOS dynamic colors
@@ -241,6 +277,226 @@ fun NornirTheme(
             onPrimaryContainer = if (darkTheme) Color.White else resolvedAccent
         ),
         content = content
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun NornirDashboard(
+    title: String,
+    shortcut: String,
+    onShortcut: () -> Unit,
+    onOpenAssistant: () -> Unit,
+    onOpenSettings: () -> Unit,
+    content: @Composable (PaddingValues) -> Unit
+) {
+    val dark = NornirColors.isDark
+    val base = if (dark) Color(0xFF0C0D10) else Color.White
+    val top = lerp(base, MaterialTheme.colorScheme.primary, if (dark) 0.11f else 0.045f)
+    Scaffold(
+        modifier = Modifier.background(Brush.verticalGradient(listOf(top, base, MaterialTheme.colorScheme.background))),
+        containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        topBar = {
+            TopAppBar(
+                title = {
+                    BasicText(
+                        text = title,
+                        style = MaterialTheme.typography.headlineLarge.copy(
+                            color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold
+                        ),
+                        autoSize = TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = 32.sp),
+                        maxLines = 1
+                    )
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = top),
+                actions = {
+                    val fill = MaterialTheme.colorScheme.surface
+                    Row(
+                        modifier = Modifier.padding(end = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(onClick = onShortcut, shape = CircleShape, color = fill, shadowElevation = 1.dp) {
+                            Box(Modifier.heightIn(min = 40.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                                Text(shortcut, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Surface(shape = CircleShape, color = fill, shadowElevation = 1.dp) {
+                            Row(Modifier.padding(horizontal = 4.dp)) {
+                                IconButton(onClick = onOpenAssistant, modifier = Modifier.size(40.dp)) {
+                                    Icon(Icons.Rounded.AutoAwesome, tr("打开 AI 助手"), modifier = Modifier.size(20.dp))
+                                }
+                                IconButton(onClick = onOpenSettings, modifier = Modifier.size(40.dp)) {
+                                    Icon(Icons.Rounded.Settings, tr("设置"), modifier = Modifier.size(20.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            )
+        },
+        content = content
+    )
+}
+
+@Composable
+internal fun DashboardDateRow(
+    month: YearMonth,
+    onPickDate: () -> Unit,
+    action: String,
+    onAction: () -> Unit,
+    todayLabel: String = tr("今天"),
+    onToday: (() -> Unit)? = null
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.weight(1f, fill = false).clip(CircleShape).clickable(onClick = onPickDate).heightIn(min = 40.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Rounded.CalendarMonth, null, Modifier.size(17.dp), tint = secondary)
+            BasicText(
+                text = DayKeyFormatter.monthTitle(month),
+                modifier = Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.titleMedium.tabular().copy(color = secondary, fontWeight = FontWeight.SemiBold),
+                autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 15.sp),
+                maxLines = 1
+            )
+            Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(17.dp), tint = secondary)
+        }
+        if (onToday != null) {
+            Text(
+                todayLabel, color = accent, style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.clip(CircleShape).clickable(onClick = onToday).padding(horizontal = 4.dp, vertical = 10.dp)
+            )
+        }
+        Row(
+            modifier = Modifier.clip(CircleShape).clickable(onClick = onAction).heightIn(min = 40.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(action, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = accent)
+            Icon(Icons.Rounded.ChevronRight, null, Modifier.size(17.dp), tint = accent)
+        }
+    }
+}
+
+@Composable
+internal fun DashboardDateCircle(label: String, isSelected: Boolean, fill: Color, isToday: Boolean = false) {
+    val accent = MaterialTheme.colorScheme.primary
+    Box(
+        modifier = Modifier.size(36.dp).then(
+            when {
+                isSelected -> Modifier.background(fill, CircleShape)
+                isToday -> Modifier.border(1.5.dp, accent, CircleShape)
+                else -> Modifier
+            }
+        ),
+        contentAlignment = Alignment.Center
+    ) {
+        BasicText(
+            text = label,
+            modifier = Modifier.padding(horizontal = 3.dp),
+            style = MaterialTheme.typography.titleMedium.tabular().copy(
+                fontWeight = FontWeight.SemiBold,
+                color = if (isSelected) Color.White else if (isToday) accent else MaterialTheme.colorScheme.onSurface
+            ),
+            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 16.sp),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+internal fun DashboardWeek(
+    selectedDate: LocalDate,
+    today: LocalDate,
+    fill: Color,
+    onSelectDate: (LocalDate) -> Unit,
+    marker: @Composable (LocalDate) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val locale = LocalAppLanguage.current.toLocale()
+    val fullDate = remember(locale) {
+        DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)
+    }
+    fun select(day: LocalDate) {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onSelectDate(day)
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().pointerInput(selectedDate) {
+            var drag = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { drag = 0f },
+                onHorizontalDrag = { _, amount -> drag += amount },
+                onDragEnd = {
+                    if (drag < -90f) select(selectedDate.plusWeeks(1))
+                    if (drag > 90f) select(selectedDate.minusWeeks(1))
+                }
+            )
+        }
+    ) {
+        DayKeyFormatter.weekDates(selectedDate).forEach { day ->
+            val chosen = day == selectedDate
+            Column(
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                    .semantics { selected = chosen; contentDescription = day.format(fullDate) }.clickable { select(day) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    DayKeyFormatter.weekdayShortLabel(day.dayOfWeek.value),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                DashboardDateCircle(day.dayOfMonth.toString(), chosen, fill, day == today)
+                Box(Modifier.height(12.dp), contentAlignment = Alignment.Center) { marker(day) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun NornirDashboardArt(drawable: Int, modifier: Modifier = Modifier) {
+    val height = (LocalConfiguration.current.screenHeightDp * 0.245f).dp.coerceIn(154.dp, 254.dp)
+    val shadow = Color.Black.copy(alpha = if (NornirColors.isDark) 0.48f else 0.15f)
+    Image(
+        painter = painterResource(drawable),
+        contentDescription = null,
+        modifier = modifier.fillMaxWidth().height(height).drawBehind {
+            val pivot = Offset(center.x, size.height * 0.945f)
+            val radius = size.height * 0.53f
+            scale(1f, 0.11f, pivot) {
+                drawCircle(Brush.radialGradient(listOf(shadow, Color.Transparent), pivot, radius), radius, pivot)
+            }
+        }
+    )
+}
+
+@Composable
+internal fun NornirDashboardMetric(value: String, unit: String = "", secondValue: String = "", secondUnit: String = "") {
+    val small = SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 0.39.em, letterSpacing = 0.sp, fontWeight = FontWeight.Medium)
+    BasicText(
+        text = buildAnnotatedString {
+            append(value)
+            if (unit.isNotEmpty()) withStyle(small) { append("  $unit") }
+            if (secondValue.isNotEmpty()) {
+                withStyle(small) { append("   ×   ") }
+                append(secondValue)
+                withStyle(small) { append("  $secondUnit") }
+            }
+        },
+        style = MaterialTheme.typography.displayLarge.tabular().copy(
+            fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center, letterSpacing = (-1.5).sp
+        ),
+        autoSize = TextAutoSize.StepBased(minFontSize = 20.sp, maxFontSize = 56.sp, stepSize = 2.sp),
+        modifier = Modifier.fillMaxWidth(),
+        maxLines = 1
     )
 }
 
@@ -502,46 +758,6 @@ fun NornirModalSheet(
 }
 
 /**
- * Top bar circular chrome button echoing iOS 26 Liquid Glass circular toolbar controls.
- */
-@Composable
-fun NornirTopBarCircleButton(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    tint: Color = MaterialTheme.colorScheme.onSurface
-) {
-    val isDark = isSystemInDarkTheme()
-    val fill = if (isDark) Color(0xFF1E1E22) else Color.White
-    val border = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
-
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .size(40.dp)
-            .shadow(
-                elevation = if (isDark) 0.dp else 4.dp,
-                shape = CircleShape,
-                ambientColor = Color.Black.copy(alpha = 0.08f),
-                spotColor = Color.Black.copy(alpha = 0.08f)
-            ),
-        shape = CircleShape,
-        color = fill,
-        border = BorderStroke(0.8.dp, border)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = tint,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-    }
-}
-
-/**
  * iOS-style filled capsule segmented control (no heavy Material outline borders).
  */
 @Composable
@@ -611,6 +827,11 @@ fun <T> NornirFloatingBottomBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(
+                MaterialTheme.colorScheme.background.copy(alpha = 0f),
+                MaterialTheme.colorScheme.background,
+                MaterialTheme.colorScheme.background
+            )))
             .navigationBarsPadding()
             .padding(horizontal = 24.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center

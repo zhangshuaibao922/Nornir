@@ -126,8 +126,10 @@ enum NornirCloudKitSchemaBootstrap {
                         if let err = event.error {
                             print("[CloudKitBootstrap] CloudKit event \(event.type.rawValue) error: \(err.localizedDescription)")
                         } else if event.type == .export {
-                            exportSuccessCount += 1
-                            print("[CloudKitBootstrap] CloudKit export succeeded (#\(exportSuccessCount))")
+                            MainActor.assumeIsolated {
+                                exportSuccessCount += 1
+                                print("[CloudKitBootstrap] CloudKit export succeeded (#\(exportSuccessCount))")
+                            }
                         }
                     }
                 }

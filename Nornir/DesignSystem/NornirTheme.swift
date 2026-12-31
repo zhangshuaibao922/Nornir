@@ -27,7 +27,7 @@ enum NornirTheme {
         dark:  (0.95, 0.60, 0.24)  // warm amber glow on dark surfaces
     )
     static let mealsFilledAccent = adaptive(
-        light: (0.67, 0.30, 0.02),   // #AB4C05 — 5.5:1 with white
+        light: (0.76, 0.30, 0.01),   // Burnt orange for white button labels
         dark:  (0.722, 0.322, 0.039) // #B8520A — 4.9:1 with white
     )
     static let spendAccent = adaptive(
@@ -50,6 +50,15 @@ enum NornirTheme {
     static let carbsColor = Color.blue
     static let fatColor = Color.orange
 
+    static func dashboardBackground(_ tab: NornirTab) -> some View {
+        LinearGradient(
+            colors: [tab.tint.opacity(0.08), .clear],
+            startPoint: .top, endPoint: .bottom
+        )
+        .background(Color(.systemBackground))
+        .ignoresSafeArea()
+    }
+
     // Spacing grid (8pt baseline)
     static let spacingXS: CGFloat = 6
     static let spacingSM: CGFloat = 10
@@ -71,6 +80,174 @@ enum NornirTheme {
         case "sky": return Color(red: 0.18, green: 0.58, blue: 0.90)
         default: return trainAccent
         }
+    }
+}
+
+struct NornirDashboardToolbar: ToolbarContent {
+    let title: String
+    let shortcut: String
+    let onShortcut: () -> Void
+    let onOpenAssistant: () -> Void
+    let onOpenSettings: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Text(title)
+                .font(.largeTitle.bold())
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .fixedSize()
+                .accessibilityAddTraits(.isHeader)
+        }
+        .sharedBackgroundVisibility(.hidden)
+
+        ToolbarItem(placement: .topBarTrailing) {
+            Button(action: onShortcut) {
+                Text(shortcut)
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 4)
+            }
+            .tint(.primary)
+        }
+        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button(action: onOpenAssistant) {
+                Image(systemName: "sparkles")
+            }
+            .tint(.primary)
+            .accessibilityLabel("打开 AI 助手")
+            Button(action: onOpenSettings) {
+                Image(systemName: "gearshape")
+            }
+            .tint(.primary)
+            .accessibilityLabel("设置")
+        }
+    }
+}
+
+struct NornirPeriodHeader: View {
+    let tab: NornirTab
+    let date: Date
+    let actionTitle: String
+    let onCalendar: () -> Void
+    let onAction: () -> Void
+    let onReset: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: onCalendar) {
+                HStack(spacing: 6) {
+                    Image(systemName: "calendar")
+                    Text(DayKeyFormatter.monthTitle(for: date)).monospacedDigit()
+                    Image(systemName: "chevron.down").font(.caption2.bold())
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .foregroundStyle(NornirTheme.secondaryLabel)
+
+            if !Calendar.current.isDate(date, equalTo: Date(), toGranularity: tab == .spend ? .month : .day) {
+                Button(action: onReset) {
+                    Text(tab == .spend ? L10n.t("回到本月") : L10n.t("今天"))
+                        .font(.caption.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+            }
+            Spacer(minLength: 0)
+            Button(action: onAction) {
+                HStack(spacing: 4) {
+                    Text(actionTitle)
+                    Image(systemName: "chevron.right").font(.caption2.bold())
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(tab.tint)
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+    }
+}
+
+struct NornirWeekStrip<Status: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let tab: NornirTab
+    @Binding var selection: Date
+    @ViewBuilder let status: (Date) -> Status
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(DayKeyFormatter.weekDates(for: selection).enumerated()), id: \.offset) { index, date in
+                let selected = Calendar.current.isDate(date, inSameDayAs: selection)
+                let today = Calendar.current.isDateInToday(date)
+                Button {
+                    withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) { selection = date }
+                } label: {
+                    VStack(spacing: 4) {
+                        Text(DayKeyFormatter.weekdayShortLabel(for: index + 1))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(selected ? tab.tint : NornirTheme.secondaryLabel)
+                        Text("\(Calendar.current.component(.day, from: date))")
+                            .font(.headline)
+                            .monospacedDigit()
+                            .foregroundStyle(selected ? .white : (today ? tab.tint : .primary))
+                            .frame(width: 38, height: 38)
+                            .background {
+                                if selected {
+                                    Circle().fill(tab.filledTint)
+                                } else if today {
+                                    Circle().strokeBorder(tab.tint, lineWidth: 1.5)
+                                }
+                            }
+                        status(date).frame(height: 15)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 30).onEnded { value in
+                guard abs(value.translation.width) > 40 else { return }
+                let delta = value.translation.width < 0 ? 7 : -7
+                if let date = Calendar.current.date(byAdding: .day, value: delta, to: selection) {
+                    withAnimation(NornirMotion.snappy(reduceMotion: reduceMotion)) { selection = date }
+                }
+            }
+        )
+        .sensoryFeedback(.selection, trigger: selection)
+    }
+}
+
+struct NornirHeroArt: View {
+    let tab: NornirTab
+
+    init(_ tab: NornirTab) {
+        self.tab = tab
+    }
+
+    var body: some View {
+        Image(decorative: "nornir_\(tab.rawValue)")
+            .resizable()
+            .interpolation(.high)
+            .scaledToFit()
+            .background(alignment: .bottom) {
+                if tab != .meals {
+                    Ellipse()
+                        .fill(tab.tint.opacity(0.18))
+                        .frame(width: 154, height: 9)
+                        .blur(radius: 7)
+                }
+            }
+            .accessibilityHidden(true)
     }
 }
 

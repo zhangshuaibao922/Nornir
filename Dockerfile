@@ -3,7 +3,7 @@ FROM node:20-slim
 
 WORKDIR /app
 
-COPY --chown=node:node website/package.json website/server.mjs website/index.html website/styles.css website/app.js website/robots.txt ./
+COPY --chown=node:node website/package.json website/server.mjs website/index.html website/privacy.html website/support.html website/styles.css website/app.js website/robots.txt ./
 COPY --chown=node:node website/assets ./assets
 COPY --chown=node:node website/downloads ./downloads
 

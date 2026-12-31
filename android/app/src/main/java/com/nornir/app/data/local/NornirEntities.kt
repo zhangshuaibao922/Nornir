@@ -5,6 +5,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.nornir.app.domain.DayKeyFormatter
+import com.nornir.app.domain.L10n
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -318,11 +319,15 @@ data class BodyMetricRecordEntity(
     fun formattedWeight(unit: String): String {
         if (weightKg <= 0.0) return "—"
         val suffix = if (unit == "jin") "斤" else "kg"
-        return String.format(Locale.US, "%.1f %s", displayWeight(unit), suffix)
+        return "${weightText(displayWeight(unit))} $suffix"
     }
 
     val formattedBodyFat: String
         get() = if (bodyFatPercent <= 0.0) "—" else String.format(Locale.US, "%.1f%%", bodyFatPercent)
+
+    companion object {
+        fun weightText(value: Double): String = String.format(Locale.US, "%.2f", value).removeSuffix("0")
+    }
 }
 
 @Serializable
@@ -393,12 +398,15 @@ data class WorkoutSessionItem(
         get() = rows.firstOrNull()?.weight ?: 0.0
 
     val compactTargetLabel: String
-        get() = if (isTimed) {
-            val mins = targetMinutes
-            if (mins > 0.0) "${WorkoutSetLogEntity.cleanNumber(mins)} 分钟" else "打卡"
-        } else {
-            val reps = rows.firstOrNull()?.reps ?: 10
-            "$targetSetsCount × $reps 次"
+        get() {
+            if (isTimed) return if (targetMinutes > 0.0) {
+                "${targetMinutes.toBigDecimal().stripTrailingZeros().toPlainString()} ${L10n.pick("分钟", "分鐘", "min", "分")}"
+            } else L10n.pick("打卡", "打卡", "Check in", "記録")
+            val first = rows.firstOrNull() ?: return "—"
+            val sets = "${rows.size} ${L10n.pick("组", "組", if (rows.size == 1) "set" else "sets", "セット")}"
+            if (rows.any { it != first }) return sets
+            val load = if (first.weight > 0.0) "${first.weight.toBigDecimal().stripTrailingZeros().toPlainString()} $unit · " else ""
+            return "$load$sets × ${first.reps} ${L10n.pick("次", "次", "reps", "回")}"
         }
 }
 

@@ -45,8 +45,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.Lock
+import androidx.room.withTransaction
+import com.nornir.app.domain.L10n
+import com.nornir.app.domain.tr
+import com.nornir.app.domain.trPick
 import com.nornir.app.ui.theme.NornirModalSheet
 import com.nornir.app.ui.theme.rememberSheetBodyScrollBlocker
 import androidx.compose.material3.OutlinedTextField
@@ -100,6 +105,16 @@ import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.roundToInt
 
+internal fun workoutTaskSummary(items: List<WorkoutSessionItem>): String {
+    val sets = items.filterNot { it.isTimed }.sumOf { it.rows.size }
+    val minutes = items.filter { it.isTimed }.sumOf { it.targetMinutes }
+    return buildList {
+        add("${items.size} ${L10n.pick("个动作", "個動作", if (items.size == 1) "exercise" else "exercises", "種目")}")
+        if (sets > 0) add("$sets ${L10n.pick("组", "組", if (sets == 1) "set" else "sets", "セット")}")
+        if (minutes > 0.0) add("${minutes.toBigDecimal().stripTrailingZeros().toPlainString()} ${L10n.pick("分钟", "分鐘", "min", "分")}")
+    }.joinToString(" · ")
+}
+
 // MARK: - 1. Streamlined Workout Task Builder (Zero Nested Template / Target Sub-Modals)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -107,49 +122,25 @@ import kotlin.math.roundToInt
 fun WorkoutTaskBuilderSheet(
     targetDate: LocalDate,
     existingSession: WorkoutSessionEntity?,
-    prefillTitle: String,
-    prefillTemplateKey: String?,
-    prefillItems: List<WorkoutSessionItem>,
-    isAdditionalSessionToday: Boolean,
     hasActiveSessionElsewhere: Boolean = false,
     categories: List<EquipmentCategoryEntity>,
     equipments: List<GymEquipmentEntity>,
     allLogs: List<WorkoutSetLogEntity>,
     templates: List<WorkoutTemplateEntity>,
-    onStartSession: (WorkoutSessionEntity) -> Unit,
+    onConfirm: (WorkoutSessionEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
-    val app = remember(context) { NornirApplication.from(context) }
-    val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    val targetDayKey = remember(targetDate) { DayKeyFormatter.dayKey(targetDate) }
-    val isToday = remember(targetDate) { targetDate == LocalDate.now() }
     val equipmentByKey = remember(equipments) { equipments.associateBy { it.remoteKey } }
-
-    var title by remember { mutableStateOf(existingSession?.title ?: prefillTitle) }
-    var templateKey by remember { mutableStateOf(existingSession?.templateKey ?: prefillTemplateKey) }
-    val items = remember {
-        mutableStateListOf<WorkoutSessionItem>().apply {
-            addAll(existingSession?.decodedItems() ?: prefillItems)
-        }
-    }
+    val original = remember { existingSession ?: WorkoutSessionEntity(dayKey = DayKeyFormatter.dayKey(targetDate)) }
+    var title by remember { mutableStateOf(original.title) }
+    var templateKey by remember { mutableStateOf(original.templateKey) }
+    val items = remember { mutableStateListOf<WorkoutSessionItem>().apply { addAll(original.decodedItems()) } }
 
     var showExercisePicker by remember { mutableStateOf(false) }
     var pendingTemplateChoice by remember { mutableStateOf<WorkoutTemplateEntity?>(null) }
 
-    val totalSets = items.filter { !it.isTimed }.sumOf { it.targetSetsCount }
-    val totalMins = items.filter { it.isTimed }.sumOf { it.targetMinutes }
-    val summaryLine = remember(items.toList()) {
-        if (items.isEmpty()) "动作清单"
-        else buildList {
-            add("${items.size} 个动作")
-            if (totalSets > 0) add("$totalSets 组")
-            if (totalMins > 0.0) add("${WorkoutSetLogEntity.cleanNumber(totalMins)} 分钟")
-        }.joinToString(" · ")
-    }
+    val summaryLine = if (items.isEmpty()) trPick("动作清单", "動作清單", "Exercises", "種目") else workoutTaskSummary(items)
 
     fun resolvedTitle(): String {
         val clean = title.trim()
@@ -171,34 +162,16 @@ fun WorkoutTaskBuilderSheet(
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
 
-    fun persistSession(status: WorkoutSessionStatus, launchAfter: Boolean) {
+    fun confirm(start: Boolean) {
         val now = System.currentTimeMillis()
-        val encoded = WorkoutSessionEntity.encodeItems(items.toList())
-        val entity = existingSession?.copy(
+        onConfirm(original.copy(
             title = resolvedTitle(),
             templateKey = templateKey,
-            statusRaw = status.rawValue,
-            plannedItemsJson = encoded,
-            startedAt = if (status == WorkoutSessionStatus.IN_PROGRESS) (existingSession.startedAt ?: now) else existingSession.startedAt,
+            statusRaw = if (start) WorkoutSessionStatus.IN_PROGRESS.rawValue else WorkoutSessionStatus.PLANNED.rawValue,
+            plannedItemsJson = WorkoutSessionEntity.encodeItems(items.toList()),
+            startedAt = if (start) now else original.startedAt,
             updatedAt = now
-        ) ?: WorkoutSessionEntity(
-            dayKey = targetDayKey,
-            title = resolvedTitle(),
-            templateKey = templateKey,
-            statusRaw = status.rawValue,
-            plannedItemsJson = encoded,
-            startedAt = if (status == WorkoutSessionStatus.IN_PROGRESS) now else null,
-            updatedAt = now
-        )
-        scope.launch {
-            app.database.workoutDao().upsertSession(entity)
-            if (launchAfter) {
-                onDismiss()
-                onStartSession(entity)
-            } else {
-                onDismiss()
-            }
-        }
+        ))
     }
 
     val scrollBlocker = rememberSheetBodyScrollBlocker()
@@ -219,23 +192,18 @@ fun WorkoutTaskBuilderSheet(
             ) {
                 TextButton(onClick = onDismiss) { Text("取消", color = MaterialTheme.colorScheme.onSurface) }
                 Text(
-                    text = when {
-                        isAdditionalSessionToday -> "新建一场训练"
-                        existingSession != null -> if (isToday) "调整今日训练" else "调整 ${DayKeyFormatter.monthDayLabel(targetDate)} 训练"
-                        else -> if (isToday) "新建今日训练" else "新建 ${DayKeyFormatter.monthDayLabel(targetDate)} 训练"
-                    },
+                    text = if (existingSession != null) trPick("调整本场", "調整本場", "Edit session", "この回を編集") else tr("新建训练"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(
-                    enabled = items.isNotEmpty(),
-                    onClick = { persistSession(WorkoutSessionStatus.PLANNED, launchAfter = false) }
-                ) {
+                if (hasActiveSessionElsewhere) {
+                    Spacer(Modifier.width(64.dp))
+                } else TextButton(enabled = items.isNotEmpty(), onClick = { confirm(start = false) }) {
                     Text(
-                        "存为计划",
+                        if (existingSession == null) trPick("存为计划", "存為計畫", "Save plan", "予定に保存") else tr("保存"),
                         fontWeight = FontWeight.SemiBold,
                         color = if (items.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else NornirColors.TrainAccent
                     )
@@ -255,7 +223,7 @@ fun WorkoutTaskBuilderSheet(
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it },
-                        placeholder = { Text("训练名称（如：胸 + 三头，可留空自动命名）") },
+                        placeholder = { Text(trPick("训练名称（选填）", "訓練名稱（選填）", "Session name (optional)", "名前（任意）")) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -361,7 +329,7 @@ fun WorkoutTaskBuilderSheet(
                     }
 
                     Text(
-                        "行内可直接微调组数、次数或时长；仅影响本次任务，不改动原模板。",
+                        trPick("展开可逐组调整重量和次数，修改仅影响本场。", "展開可逐組調整重量和次數。", "Expand to edit each set in this session.", "各セットの重量・回数を編集できます。"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp)
@@ -381,7 +349,7 @@ fun WorkoutTaskBuilderSheet(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 if (hasActiveSessionElsewhere) {
                     Text(
-                        "当前已有训练正在进行，可先存为待开始计划",
+                        trPick("另一场训练正在进行，可先保存本场计划", "另一場訓練進行中，可先儲存本場計畫", "Another session is active. Save this one for later.", "他のトレーニング中のため、予定として保存できます。"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -390,13 +358,7 @@ fun WorkoutTaskBuilderSheet(
                 }
                 Button(
                     enabled = items.isNotEmpty(),
-                    onClick = {
-                        if (hasActiveSessionElsewhere) {
-                            persistSession(WorkoutSessionStatus.PLANNED, launchAfter = false)
-                        } else {
-                            persistSession(WorkoutSessionStatus.IN_PROGRESS, launchAfter = true)
-                        }
-                    },
+                    onClick = { confirm(start = !hasActiveSessionElsewhere) },
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = NornirColors.TrainFilledAccent,
@@ -410,7 +372,7 @@ fun WorkoutTaskBuilderSheet(
                         .height(52.dp)
                 ) {
                     Text(
-                        if (hasActiveSessionElsewhere) "存为待开始计划" else "开始执行训练",
+                        if (hasActiveSessionElsewhere) trPick("仅保存计划", "僅儲存計畫", "Save plan only", "予定のみ保存") else trPick("开始本场", "開始本場", "Start session", "この回を開始"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -471,9 +433,7 @@ private fun InlineTaskItemRow(
     onMoveDown: () -> Unit,
     onRemove: () -> Unit
 ) {
-    var weightText by remember(item.id, item.rows.firstOrNull()?.weight) {
-        mutableStateOf(WorkoutSetLogEntity.cleanNumber(item.rows.firstOrNull()?.weight ?: 0.0))
-    }
+    var expanded by remember(item.id) { mutableStateOf(item.rows.distinct().size > 1) }
 
     Column(
         modifier = Modifier
@@ -534,64 +494,66 @@ private fun InlineTaskItemRow(
                 )
             }
         } else {
-            val sets = item.targetSetsCount
-            val reps = item.rows.firstOrNull()?.reps ?: 10
+            val rows = item.rows
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { expanded = !expanded }.padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                CompactStepperPill(
-                    label = "$sets 组",
-                    canDecrease = sets > 1,
-                    canIncrease = sets < 10,
-                    onDecrease = {
-                        onUpdateItem(item.copy(rows = item.rows.dropLast(1)))
-                    },
-                    onIncrease = {
-                        val tpl = item.rows.lastOrNull() ?: WorkoutSessionRow(20.0, reps)
-                        onUpdateItem(item.copy(rows = item.rows + tpl))
+                Text(item.compactTargetLabel, style = MaterialTheme.typography.bodyMedium.tabular(), modifier = Modifier.weight(1f))
+                Text(trPick("逐组调整", "逐組調整", "Edit sets", "セット編集"), style = MaterialTheme.typography.labelLarge, color = NornirColors.TrainAccent)
+                Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = NornirColors.TrainAccent)
+            }
+            if (expanded) {
+                rows.forEachIndexed { index, row ->
+                    fun update(value: WorkoutSessionRow) {
+                        onUpdateItem(item.copy(rows = rows.toMutableList().apply { set(index, value) }))
                     }
-                )
-                CompactStepperPill(
-                    label = "$reps 次",
-                    canDecrease = reps > 1,
-                    canIncrease = reps < 50,
-                    onDecrease = {
-                        val nextR = (reps - 1).coerceAtLeast(1)
-                        onUpdateItem(item.copy(rows = item.rows.map { it.copy(reps = nextR) }))
-                    },
-                    onIncrease = {
-                        val nextR = (reps + 1).coerceAtMost(50)
-                        onUpdateItem(item.copy(rows = item.rows.map { it.copy(reps = nextR) }))
-                    }
-                )
-                Spacer(Modifier.weight(1f))
-                Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = CircleShape) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        BasicTextField(
-                            value = weightText,
-                            onValueChange = { raw ->
-                                weightText = raw
-                                val w = raw.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-                                onUpdateItem(item.copy(rows = item.rows.map { it.copy(weight = w) }))
-                            },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            cursorBrush = SolidColor(NornirColors.TrainAccent),
-                            textStyle = MaterialTheme.typography.labelLarge.tabular().copy(
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.End,
-                                color = MaterialTheme.colorScheme.onSurface
-                            ),
-                            modifier = Modifier.width(42.dp)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            trPick("第 ${index + 1} 组", "第 ${index + 1} 組", "Set ${index + 1}", "${index + 1} 組"),
+                            style = MaterialTheme.typography.labelMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Text(item.unit, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.weight(1f))
+                        var input by remember(item.id, index) { mutableStateOf(row.weight.toBigDecimal().stripTrailingZeros().toPlainString()) }
+                        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = CircleShape) {
+                            Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                BasicTextField(
+                                    value = input,
+                                    onValueChange = { raw ->
+                                        val text = raw.replace(',', '.')
+                                        val value = text.ifEmpty { "0" }.toDoubleOrNull()
+                                        if (value != null && value.isFinite() && value >= 0.0) {
+                                            input = text
+                                            update(row.copy(weight = value))
+                                        }
+                                    },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    cursorBrush = SolidColor(NornirColors.TrainAccent),
+                                    textStyle = MaterialTheme.typography.labelLarge.tabular().copy(
+                                        textAlign = TextAlign.End, color = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    modifier = Modifier.width(46.dp)
+                                )
+                                Text(item.unit, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        CompactStepperPill(
+                            label = "${row.reps} ${tr("次")}",
+                            canDecrease = row.reps > 1, canIncrease = row.reps < 50,
+                            onDecrease = { update(row.copy(reps = row.reps - 1)) },
+                            onIncrease = { update(row.copy(reps = row.reps + 1)) }
+                        )
                     }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(trPick("调整组数", "調整組數", "Sets", "セット数"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    CompactStepperPill(
+                        label = "${rows.size} ${tr("组")}",
+                        canDecrease = rows.size > 1, canIncrease = rows.size < 10,
+                        onDecrease = { onUpdateItem(item.copy(rows = rows.dropLast(1))) },
+                        onIncrease = { onUpdateItem(item.copy(rows = rows + (rows.lastOrNull() ?: WorkoutSessionRow()))) }
+                    )
                 }
             }
         }
@@ -621,13 +583,21 @@ private fun CompactStepperPill(
 
 // MARK: - 2. Weekly Plan Editor Sheet (Zero Sub-Modal Popups — Inline DropdownMenus!)
 
-private data class DayPlanDraft(
+internal data class DayPlanDraft(
     val title: String = "",
     val templateKey: String? = null,
-    val isRestDay: Boolean = false,
-    val preservesCustomSession: Boolean = false,
-    val customActionSummary: String? = null
+    val isRestDay: Boolean = false
 ) {
+    fun entry(date: LocalDate, repeats: Boolean, existing: List<WeeklyPlanEntryEntity>): WeeklyPlanEntryEntity {
+        val week = DayKeyFormatter.weekStartKey(date)
+        val day = date.dayOfWeek.value
+        val previous = existing.firstOrNull { it.weekStartKey == week && it.weekday == day && it.repeatsWeekly == repeats }
+        return (previous ?: WeeklyPlanEntryEntity(weekStartKey = week, weekday = day, repeatsWeekly = repeats)).copy(
+            title = if (isRestDay) "" else title, templateKey = if (isRestDay) null else templateKey,
+            isRestDay = isRestDay, updatedAt = System.currentTimeMillis()
+        )
+    }
+
     val displayText: String
         get() = when {
             isRestDay -> "休息"
@@ -635,6 +605,9 @@ private data class DayPlanDraft(
             else -> title.trim()
         }
 }
+
+internal fun weeklyDayLocked(sessions: List<WorkoutSessionEntity>, hasLogs: Boolean, repeating: Boolean): Boolean =
+    !repeating && (sessions.size > 1 || hasLogs || sessions.any { it.status != WorkoutSessionStatus.PLANNED })
 
 private data class DayActualInfo(
     val isInProgress: Boolean = false,
@@ -660,11 +633,18 @@ fun WeeklyPlanEditorSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val weekDates = remember(referenceDate) { DayKeyFormatter.weekDates(referenceDate) }
-    val weekStartKey = remember(referenceDate) { DayKeyFormatter.weekStartKey(referenceDate) }
+    val byDay = remember(allSessions) { allSessions.groupBy { it.dayKey } }
+    val loggedDays = remember(allLogs) { allLogs.map { it.dayKey }.toSet() }
     val templatesByKey = remember(templates) { templates.associateBy { it.remoteKey } }
 
     fun dayActualInfo(dk: String): DayActualInfo {
-        val daySessions = allSessions.filter { it.dayKey == dk }
+        val daySessions = byDay[dk].orEmpty()
+        if (daySessions.size > 1) {
+            return DayActualInfo(
+                title = "${daySessions.size} 场独立训练",
+                detail = "请在训练页逐场调整"
+            )
+        }
         daySessions.firstOrNull { it.status == WorkoutSessionStatus.IN_PROGRESS }?.let { active ->
             return DayActualInfo(
                 isInProgress = true,
@@ -695,52 +675,13 @@ fun WeeklyPlanEditorSheet(
 
     var repeatsWeekly by remember { mutableStateOf(false) }
 
-    fun isLockedInCurrentScope(dk: String): Boolean {
-        if (repeatsWeekly) return false
-        val info = dayActualInfo(dk)
-        return info.isCompleted || info.isInProgress
-    }
+    fun isLockedInCurrentScope(dk: String) = weeklyDayLocked(byDay[dk].orEmpty(), dk in loggedDays, repeatsWeekly)
 
-    var drafts by remember(referenceDate, existingEntries, allSessions) {
-        mutableStateOf(
-            weekDates.mapIndexed { idx, date ->
-                val dk = DayKeyFormatter.dayKey(date)
-                val dayPlanned = allSessions
-                    .filter { it.dayKey == dk && it.status == WorkoutSessionStatus.PLANNED }
-                    .sortedBy { it.updatedAt }
-                val draft = when {
-                    dayPlanned.size > 1 -> DayPlanDraft(
-                        title = "${dayPlanned.size} 场独立计划",
-                        templateKey = null,
-                        isRestDay = false,
-                        preservesCustomSession = true,
-                        customActionSummary = "单日多场 · 独立管理"
-                    )
-                    dayPlanned.size == 1 -> {
-                        val plannedSession = dayPlanned.first()
-                        val tplName = plannedSession.templateKey?.let { templatesByKey[it]?.name }
-                        val resolvedTitle = plannedSession.title.trim().ifEmpty { tplName ?: "单日训练" }
-                        val count = plannedSession.decodedItems().size
-                        DayPlanDraft(
-                            title = resolvedTitle,
-                            templateKey = plannedSession.templateKey,
-                            isRestDay = false,
-                            preservesCustomSession = true,
-                            customActionSummary = if (count > 0) "单日排期 · ${count}动作" else "单日排期"
-                        )
-                    }
-                    else -> {
-                        val resolved = WorkoutPlanResolver.resolveWeeklyEntry(date, existingEntries)
-                        if (resolved != null) {
-                            DayPlanDraft(resolved.title, resolved.templateKey, resolved.isRestDay)
-                        } else {
-                            DayPlanDraft()
-                        }
-                    }
-                }
-                (idx + 1) to draft
-            }.toMap()
-        )
+    // Only explicit choices enter the write set. Single-day titles and counts are display-only.
+    var drafts by remember(referenceDate) { mutableStateOf(emptyMap<Int, DayPlanDraft>()) }
+    var clearThisWeek by remember(referenceDate) { mutableStateOf(false) }
+    val sourceEntries = remember(existingEntries, repeatsWeekly) {
+        if (repeatsWeekly) existingEntries.filter { it.repeatsWeekly } else existingEntries
     }
 
     val scrollBlocker = rememberSheetBodyScrollBlocker()
@@ -763,60 +704,22 @@ fun WeeklyPlanEditorSheet(
                 Text("编辑周计划", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
                 TextButton(
                     onClick = {
-                        val now = System.currentTimeMillis()
                         scope.launch {
-                            for ((idx, date) in weekDates.withIndex()) {
-                                val weekday = idx + 1
-                                val dk = DayKeyFormatter.dayKey(date)
-                                if (isLockedInCurrentScope(dk)) continue
-
-                                val draft = drafts[weekday] ?: DayPlanDraft()
-                                if (!draft.preservesCustomSession) {
-                                    val dayPlanned = allSessions.filter { it.dayKey == dk && it.status == WorkoutSessionStatus.PLANNED }
-                                    if (dayPlanned.size == 1) {
-                                        app.database.workoutDao().deleteSession(dayPlanned.first())
+                            val dao = app.database.workoutDao()
+                            app.database.withTransaction {
+                                weekDates.forEach { date ->
+                                    val day = DayKeyFormatter.dayKey(date)
+                                    if (isLockedInCurrentScope(day)) return@forEach
+                                    val choice = drafts[date.dayOfWeek.value]
+                                        ?: if (clearThisWeek && !repeatsWeekly) DayPlanDraft() else return@forEach
+                                    val entry = choice.entry(date, repeatsWeekly, existingEntries)
+                                    val sessions = byDay[day].orEmpty()
+                                    if (repeatsWeekly) {
+                                        if (sessions.isEmpty()) dao.deleteSingleWeekOverrides(entry.weekStartKey, entry.weekday)
+                                    } else {
+                                        sessions.singleOrNull()?.takeIf { it.status == WorkoutSessionStatus.PLANNED }?.let { dao.deleteSession(it) }
                                     }
-                                }
-
-                                if (repeatsWeekly) {
-                                    app.database.workoutDao().deleteSingleWeekOverrides(weekStartKey, weekday)
-                                    val existingRep = existingEntries.firstOrNull {
-                                        it.repeatsWeekly && it.weekStartKey == weekStartKey && it.weekday == weekday
-                                    }
-                                    val entity = existingRep?.copy(
-                                        title = if (draft.isRestDay) "" else draft.title,
-                                        templateKey = if (draft.isRestDay) null else draft.templateKey,
-                                        isRestDay = draft.isRestDay,
-                                        updatedAt = now
-                                    ) ?: WeeklyPlanEntryEntity(
-                                        weekStartKey = weekStartKey,
-                                        weekday = weekday,
-                                        repeatsWeekly = true,
-                                        title = if (draft.isRestDay) "" else draft.title,
-                                        templateKey = if (draft.isRestDay) null else draft.templateKey,
-                                        isRestDay = draft.isRestDay,
-                                        updatedAt = now
-                                    )
-                                    app.database.workoutDao().upsertWeeklyPlan(entity)
-                                } else {
-                                    val existingSingle = existingEntries.firstOrNull {
-                                        !it.repeatsWeekly && it.weekStartKey == weekStartKey && it.weekday == weekday
-                                    }
-                                    val entity = existingSingle?.copy(
-                                        title = if (draft.isRestDay) "" else draft.title,
-                                        templateKey = if (draft.isRestDay) null else draft.templateKey,
-                                        isRestDay = draft.isRestDay,
-                                        updatedAt = now
-                                    ) ?: WeeklyPlanEntryEntity(
-                                        weekStartKey = weekStartKey,
-                                        weekday = weekday,
-                                        repeatsWeekly = false,
-                                        title = if (draft.isRestDay) "" else draft.title,
-                                        templateKey = if (draft.isRestDay) null else draft.templateKey,
-                                        isRestDay = draft.isRestDay,
-                                        updatedAt = now
-                                    )
-                                    app.database.workoutDao().upsertWeeklyPlan(entity)
+                                    dao.upsertWeeklyPlan(entry)
                                 }
                             }
                             com.nornir.app.widget.NornirAppWidgetProvider.refreshAll(context)
@@ -875,13 +778,9 @@ fun WeeklyPlanEditorSheet(
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
                     WeeklyPresetChip("清空本周", NornirColors.Coral) {
-                        val mutable = drafts.toMutableMap()
-                        weekDates.forEachIndexed { idx, date ->
-                            val wd = idx + 1
-                            if (isLockedInCurrentScope(DayKeyFormatter.dayKey(date))) return@forEachIndexed
-                            mutable[wd] = DayPlanDraft()
-                        }
-                        drafts = mutable
+                        repeatsWeekly = false
+                        clearThisWeek = true
+                        drafts = emptyMap()
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
                 }
@@ -893,7 +792,11 @@ fun WeeklyPlanEditorSheet(
                         val dk = DayKeyFormatter.dayKey(date)
                         val actual = dayActualInfo(dk)
                         val isLocked = isLockedInCurrentScope(dk)
-                        val draft = drafts[wd] ?: DayPlanDraft()
+                        val choice = drafts[wd] ?: if (clearThisWeek && !repeatsWeekly) DayPlanDraft() else null
+                        val planned = byDay[dk]?.singleOrNull()?.takeIf { !repeatsWeekly && it.status == WorkoutSessionStatus.PLANNED && choice == null }
+                        val weekly = WorkoutPlanResolver.resolveWeeklyEntry(date, sourceEntries)
+                        val draft = choice ?: weekly?.let { DayPlanDraft(it.title, it.templateKey, it.isRestDay) } ?: DayPlanDraft()
+                        val label = planned?.let { it.title.ifBlank { templatesByKey[it.templateKey]?.name ?: "单日训练" } } ?: draft.displayText
                         var menuOpen by remember { mutableStateOf(false) }
 
                         if (idx > 0) HorizontalDivider(modifier = Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
@@ -935,18 +838,18 @@ fun WeeklyPlanEditorSheet(
                                             )
                                         }
                                     }
-                                    Icon(Icons.Rounded.CheckCircle, contentDescription = "已完成", tint = NornirColors.TrainAccent, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.Lock, contentDescription = "单独管理", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                                 } else {
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
-                                            draft.displayText,
+                                            label,
                                             style = MaterialTheme.typography.bodyLarge,
-                                            fontWeight = if (draft.isRestDay || draft.displayText == "未安排") FontWeight.Normal else FontWeight.Medium,
-                                            color = if (draft.isRestDay || draft.displayText == "未安排") MaterialTheme.colorScheme.onSurfaceVariant else NornirColors.TrainAccent
+                                            fontWeight = if (planned == null && draft.templateKey == null) FontWeight.Normal else FontWeight.Medium,
+                                            color = if (planned == null && draft.templateKey == null) MaterialTheme.colorScheme.onSurfaceVariant else NornirColors.TrainAccent
                                         )
-                                        draft.customActionSummary?.let { sub ->
+                                        if (planned != null) {
                                             Text(
-                                                sub,
+                                                "单日排期 · ${planned.decodedItems().size} 个动作",
                                                 style = MaterialTheme.typography.labelSmall.tabular(),
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -960,7 +863,7 @@ fun WeeklyPlanEditorSheet(
                                 templates.forEach { tpl ->
                                     DropdownMenuItem(
                                         text = { Text(tpl.name) },
-                                        trailingIcon = if (!draft.isRestDay && !draft.preservesCustomSession && draft.templateKey == tpl.remoteKey) {
+                                        trailingIcon = if (!draft.isRestDay && planned == null && draft.templateKey == tpl.remoteKey) {
                                             { Icon(Icons.Rounded.Check, contentDescription = null, tint = NornirColors.TrainAccent) }
                                         } else null,
                                         onClick = {
@@ -982,7 +885,7 @@ fun WeeklyPlanEditorSheet(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("清除安排", color = NornirColors.Coral) },
+                                    text = { Text(if (repeatsWeekly) "结束每周重复" else "清除本周安排", color = NornirColors.Coral) },
                                     onClick = {
                                         drafts = drafts.toMutableMap().apply { put(wd, DayPlanDraft()) }
                                         menuOpen = false
@@ -995,9 +898,9 @@ fun WeeklyPlanEditorSheet(
 
                 Text(
                     if (repeatsWeekly) {
-                        "设为每周重复后，将作为每周固定排期生效；本周已完成的实练记录不受影响。"
+                        "每周重复只调整排期，已单独保存的训练不会被替换。"
                     } else {
-                        "单日新建/调整的训练会同步显示在这里；已完成的计划内外实练记录自动锁定，修改或清空本周不会误删。"
+                        "同日多场请在训练页逐场调整。替换单场待开始计划会同步更新当天安排。清空本周不影响以后的重复计划。"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

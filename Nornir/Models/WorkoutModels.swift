@@ -483,13 +483,25 @@ struct WorkoutSessionItem: Codable, Identifiable, Hashable, Sendable {
         rows.first?.weight ?? 0
     }
 
+    var hasUniformSets: Bool {
+        rows.dropFirst().allSatisfy { $0 == rows.first }
+    }
+
+    func remainingSetIndices(in sessionLogs: [WorkoutSetLog]) -> [Int] {
+        let completed = Set(sessionLogs.filter { $0.sessionItemId == id }.map(\.setIndex))
+        return (1...targetSetsCount).filter { !completed.contains($0) }
+    }
+
     var compactTargetLabel: String {
         if isTimed {
             let mins = targetMinutes
             return mins > 0 ? "\(WorkoutSetLog.cleanNumber(mins)) 分钟" : "打卡"
         }
-        let reps = rows.first?.reps ?? 10
-        return "\(targetSetsCount) × \(reps) 次"
+        guard let first = rows.first else { return L10n.t("打卡") }
+        let sets = "\(rows.count) \(L10n.t("组"))"
+        guard hasUniformSets else { return sets }
+        let load = first.weight > 0 ? "\(WorkoutSetLog.cleanNumber(first.weight)) \(unit)" : L10n.t("自重")
+        return "\(load) · \(sets) × \(first.reps) \(L10n.t("次"))"
     }
 }
 
@@ -674,6 +686,23 @@ enum WorkoutPlanResolver {
         return latestRepeating
     }
 
+    /// Clear just this date in the same save as its new sessions. Recurring plans stay intact.
+    static func clearOccurrence(on date: Date, in context: ModelContext, resolved: WeeklyPlanEntry? = nil) {
+        guard let plan = resolved ?? resolveWeeklyEntry(
+            for: date, entries: (try? context.fetch(FetchDescriptor<WeeklyPlanEntry>())) ?? []
+        ) else { return }
+        if plan.repeatsWeekly {
+            context.insert(WeeklyPlanEntry(
+                weekStartKey: DayKeyFormatter.weekStartKey(for: date), weekday: plan.weekday
+            ))
+        } else {
+            plan.title = ""
+            plan.templateKey = nil
+            plan.isRestDay = false
+            plan.updatedAt = Date()
+        }
+    }
+
     /// Builds fresh snapshot items from a reusable `WorkoutTemplate`, prefilling weights from historical logs.
     static func buildSessionItems(
         from template: WorkoutTemplate,
@@ -743,18 +772,18 @@ enum WorkoutPlanResolver {
         phase: WorkoutPhase,
         allLogs: [WorkoutSetLog],
         excludingSessionId: UUID? = nil,
-        beforeDayKey: String? = nil
+        throughDayKey: String? = nil
     ) -> [WorkoutSetLog] {
         let filtered = allLogs.filter { log in
             guard log.equipmentKey == equipmentKey && log.phase == phase else { return false }
             if let excludingSessionId, log.sessionId == excludingSessionId { return false }
-            if let beforeDayKey, log.dayKey >= beforeDayKey { return false }
+            if let throughDayKey, log.dayKey > throughDayKey { return false }
             return true
         }
-        guard let latestDay = filtered.map(\.dayKey).max() else { return [] }
+        guard let latest = filtered.max(by: { ($0.dayKey, $0.performedAt) < ($1.dayKey, $1.performedAt) }) else { return [] }
         return filtered
-            .filter { $0.dayKey == latestDay }
-            .sorted { $0.performedAt < $1.performedAt }
+            .filter { $0.dayKey == latest.dayKey && $0.sessionId == latest.sessionId }
+            .sorted { ($0.setIndex, $0.performedAt) < ($1.setIndex, $1.performedAt) }
     }
 
     /// Recomputes chronological PR flags for a specific `(equipmentKey, unit)` after insert/update/delete.

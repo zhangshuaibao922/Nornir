@@ -201,7 +201,8 @@ data class WidgetExerciseProgress(
     val targetReps: Int,
     val isTimed: Boolean,
     val completedSets: Int,
-    val totalSets: Int
+    val totalSets: Int,
+    val nextSetIndex: Int? = null
 ) {
     val isDone: Boolean get() = completedSets >= max(1, totalSets)
     val formattedTarget: String
@@ -229,16 +230,18 @@ data class NornirWidgetSnapshot(
     val todayTotalVolumeKg: Int,
     val totalTrainingDays: Int,
     val currentStreakDays: Int,
-    val trainedDaysThisWeek: Int
+    val trainedDaysThisWeek: Int,
+    val weeklyPlanId: String? = null
 ) {
-    val totalPlannedSets: Int get() = max(exercises.sumOf { max(1, it.totalSets) }, todayCompletedSets)
-    val completedPlannedSets: Int get() = max(exercises.sumOf { it.completedSets }, todayCompletedSets)
+    val needsSessionPicker: Boolean get() = workoutMode == WidgetWorkoutMode.PLANNED && sessionId == null && weeklyPlanId == null
+    val totalPlannedSets: Int get() = exercises.sumOf { it.totalSets }
+    val completedPlannedSets: Int get() = exercises.sumOf { it.completedSets }
     val currentExercise: WidgetExerciseProgress? get() = exercises.firstOrNull { !it.isDone } ?: exercises.lastOrNull()
     val allPlannedSetsCompleted: Boolean get() = exercises.isNotEmpty() && exercises.all { it.isDone }
     val canQuickAddStrengthSet: Boolean
         get() {
             val cur = exercises.firstOrNull { !it.isDone } ?: return false
-            return !cur.isTimed && cur.unit != "min"
+            return cur.nextSetIndex != null && !cur.isTimed && cur.unit != "min"
         }
     val milestoneTier: NonoMilestoneTier get() = NonoMilestoneTier.forTrainingDays(totalTrainingDays)
 }
@@ -322,12 +325,14 @@ object NornirWidgetSnapshotBuilder {
         val todayVolumeKg = todayLogs.filter { it.phase == WorkoutPhase.STRENGTH }.sumOf { it.volumeInKg }.roundToInt()
 
         val activeSession = allSessions.firstOrNull { it.status == WorkoutSessionStatus.IN_PROGRESS }
-        val plannedSession = allSessions.firstOrNull { it.dayKey == todayKey && it.status == WorkoutSessionStatus.PLANNED }
+        val planned = allSessions.filter { it.dayKey == todayKey && it.status == WorkoutSessionStatus.PLANNED }
+        val plannedSession = planned.singleOrNull()
         val completedSessions = allSessions.filter { it.dayKey == todayKey && it.status == WorkoutSessionStatus.COMPLETED }
         val weeklyEntry = WorkoutPlanResolver.resolveWeeklyEntry(today, allWeeklyEntries)
 
         var mode = WidgetWorkoutMode.UNPLANNED
         var sessionId: String? = null
+        var weeklyPlanId: String? = null
         var planTitle = ""
         var exercises: List<WidgetExerciseProgress> = emptyList()
         var restEndsAt: Long? = null
@@ -341,6 +346,10 @@ object NornirWidgetSnapshotBuilder {
                 val liveLogs = allLogs.filter { it.sessionId == activeSession.id }
                 exercises = mapItems(activeSession.decodedItems(), liveLogs)
             }
+            planned.size > 1 -> {
+                mode = WidgetWorkoutMode.PLANNED
+                planTitle = "${planned.size} 场训练待开始"
+            }
             plannedSession != null -> {
                 mode = WidgetWorkoutMode.PLANNED
                 sessionId = plannedSession.id
@@ -349,6 +358,7 @@ object NornirWidgetSnapshotBuilder {
             }
             weeklyEntry != null && !weeklyEntry.isRestDay && completedSessions.isEmpty() && todayLogs.isEmpty() -> {
                 mode = WidgetWorkoutMode.PLANNED
+                weeklyPlanId = weeklyEntry.id
                 val tpl = weeklyEntry.templateKey?.let { templatesByKey[it] }
                 planTitle = weeklyEntry.title.ifBlank { tpl?.name ?: "今日训练计划" }
                 if (tpl != null) {
@@ -358,7 +368,7 @@ object NornirWidgetSnapshotBuilder {
             }
             completedSessions.isNotEmpty() || todayLogs.isNotEmpty() -> {
                 mode = WidgetWorkoutMode.COMPLETED
-                sessionId = completedSessions.firstOrNull()?.id
+                sessionId = completedSessions.singleOrNull()?.id
                 planTitle = completedSessions.singleOrNull()?.title?.takeIf { it.isNotBlank() } ?: "今日训练已完成"
             }
             weeklyEntry?.isRestDay == true -> {
@@ -375,6 +385,7 @@ object NornirWidgetSnapshotBuilder {
             dailyCalorieGoal = dailyCalorieGoal,
             workoutMode = mode,
             sessionId = sessionId,
+            weeklyPlanId = weeklyPlanId,
             planTitle = planTitle,
             exercises = exercises,
             restEndsAtMillis = restEndsAt,
@@ -387,13 +398,25 @@ object NornirWidgetSnapshotBuilder {
         )
     }
 
-    private fun mapItems(items: List<WorkoutSessionItem>, sessionLogs: List<WorkoutSetLogEntity>): List<WidgetExerciseProgress> =
+    internal fun actionSession(
+        sessions: List<WorkoutSessionEntity>,
+        sessionId: String?,
+        startOnDay: String? = null
+    ): WorkoutSessionEntity? {
+        if (startOnDay == null) return sessions.firstOrNull { it.id == sessionId && it.status == WorkoutSessionStatus.IN_PROGRESS }
+        if (sessions.any { it.status == WorkoutSessionStatus.IN_PROGRESS }) return null
+        return sessions.singleOrNull { it.dayKey == startOnDay && it.status == WorkoutSessionStatus.PLANNED }
+            ?.takeIf { it.id == sessionId }
+    }
+
+    internal fun mapItems(items: List<WorkoutSessionItem>, sessionLogs: List<WorkoutSetLogEntity>): List<WidgetExerciseProgress> =
         items.map { item ->
-            val done = sessionLogs.count {
+            val total = item.targetSetsCount
+            val done = sessionLogs.filter {
                 it.sessionItemId == item.id || (it.sessionItemId == null && it.equipmentKey == item.equipmentKey)
-            }
-            val total = max(1, item.rows.size)
-            val nextRow = item.rows.getOrNull(done) ?: item.rows.lastOrNull()
+            }.map { it.setIndex }.filter { it in 1..total }.toSet()
+            val next = item.rows.indices.firstOrNull { it + 1 !in done }
+            val nextRow = next?.let { item.rows[it] } ?: item.rows.lastOrNull()
             WidgetExerciseProgress(
                 id = item.id,
                 equipmentKey = item.equipmentKey,
@@ -404,8 +427,9 @@ object NornirWidgetSnapshotBuilder {
                 targetWeight = nextRow?.weight ?: 0.0,
                 targetReps = nextRow?.reps ?: 10,
                 isTimed = item.isTimed,
-                completedSets = done,
-                totalSets = max(total, done)
+                completedSets = done.size,
+                totalSets = total,
+                nextSetIndex = next?.plus(1)
             )
         }
 

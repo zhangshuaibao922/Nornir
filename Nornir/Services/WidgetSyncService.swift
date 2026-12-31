@@ -24,10 +24,10 @@ enum WidgetSyncService {
     // MARK: - Replay Pending Widget Actions into SwiftData
 
     @discardableResult
-    private static func consumePendingActions(in modelContext: ModelContext) -> Bool {
-        let actions = NornirWidgetStore.loadPendingActions()
+    static func consumePendingActions(in modelContext: ModelContext, store: UserDefaults = NornirWidgetStore.defaults) -> Bool {
+        let actions = NornirWidgetStore.loadPendingActions(from: store)
         guard !actions.isEmpty else { return false }
-        NornirWidgetStore.clearPendingActions()
+        NornirWidgetStore.clearPendingActions(in: store)
 
         let allSessions = (try? modelContext.fetch(FetchDescriptor<WorkoutSession>())) ?? []
         let allTemplates = (try? modelContext.fetch(FetchDescriptor<WorkoutTemplate>())) ?? []
@@ -42,66 +42,54 @@ enum WidgetSyncService {
         var affectedDayKeys: Set<String> = []
         var didMutate = false
 
-        func resolveOrStartActiveSession(for action: PendingWidgetAction) -> WorkoutSession? {
-            if let sidStr = action.sessionId,
-               let sid = UUID(uuidString: sidStr),
-               let existing = allSessions.first(where: { $0.id == sid }) {
-                if existing.status == .completed { return nil }
-                return existing
-            }
-            if let live = allSessions.first(where: { $0.status == .inProgress }) {
-                return live
-            }
-            if let planned = allSessions.first(where: { $0.dayKey == action.dayKey && $0.status == .planned }) {
-                return planned
-            }
-            guard let dayDate = DayKeyFormatter.date(from: action.dayKey),
-                  let weekly = WorkoutPlanResolver.resolveWeeklyEntry(for: dayDate, entries: allEntries),
-                  !weekly.isRestDay,
-                  let tplKey = weekly.templateKey,
-                  let tpl = templatesByKey[tplKey] else {
-                return nil
-            }
-            let items = WorkoutPlanResolver.buildSessionItems(
-                from: tpl,
-                allLogs: allLogs,
-                equipmentsByKey: equipmentsByKey
-            )
-            let created = WorkoutSession(
-                dayKey: action.dayKey,
-                title: weekly.title.isEmpty ? tpl.name : weekly.title,
-                templateKey: tpl.remoteKey,
-                status: .inProgress,
-                plannedItems: items,
-                startedAt: action.createdAt
-            )
-            modelContext.insert(created)
-            return created
-        }
-
+        var active = allSessions.first { $0.status == .inProgress }
+        // A weekly preview has no session ID until its queued start is replayed.
+        var activeID = active?.id.uuidString
         for action in actions.sorted(by: { $0.createdAt < $1.createdAt }) {
             switch action.kind {
             case .startPlannedWorkout:
-                guard let sess = resolveOrStartActiveSession(for: action) else { continue }
-                if sess.status == .planned {
-                    sess.status = .inProgress
-                    sess.startedAt = sess.startedAt ?? action.createdAt
-                    sess.updatedAt = action.createdAt
-                    didMutate = true
+                guard active == nil else { continue }
+                if let id = action.sessionId {
+                    guard let session = allSessions.first(where: {
+                        $0.id.uuidString == id && $0.dayKey == action.dayKey && $0.status == .planned
+                    }) else { continue }
+                    session.status = .inProgress
+                    session.startedAt = action.createdAt
+                    session.updatedAt = action.createdAt
+                    active = session
+                } else {
+                    guard !allSessions.contains(where: { $0.dayKey == action.dayKey }),
+                          let day = DayKeyFormatter.date(from: action.dayKey),
+                          let weekly = WorkoutPlanResolver.resolveWeeklyEntry(for: day, entries: allEntries),
+                          !weekly.isRestDay else { continue }
+                    let template = weekly.templateKey.flatMap { templatesByKey[$0] }
+                    let session = WorkoutSession(
+                        dayKey: action.dayKey,
+                        title: weekly.title.isEmpty ? (template?.name ?? L10n.t("训练计划")) : weekly.title,
+                        templateKey: weekly.templateKey, status: .inProgress,
+                        plannedItems: template.map {
+                            WorkoutPlanResolver.buildSessionItems(from: $0, allLogs: allLogs, equipmentsByKey: equipmentsByKey)
+                        } ?? [],
+                        startedAt: action.createdAt
+                    )
+                    modelContext.insert(session)
+                    WorkoutPlanResolver.clearOccurrence(on: day, in: modelContext, resolved: weekly)
+                    active = session
                 }
+                activeID = action.sessionId
+                didMutate = true
 
             case let .completeSet(itemId, eqKey, eqName, catKey, phaseRaw, weight, unit, reps):
-                guard let sess = resolveOrStartActiveSession(for: action) else { continue }
-                if sess.status == .planned {
-                    sess.status = .inProgress
-                    sess.startedAt = sess.startedAt ?? action.createdAt
+                guard let sess = active, activeID == action.sessionId else { continue }
+                let logs = allLogs.filter { $0.sessionId == sess.id }
+                let item = sess.plannedItems.first {
+                    if activeID == nil {
+                        return $0.equipmentKey == eqKey && !$0.remainingSetIndices(in: logs).isEmpty
+                    }
+                    return $0.id.uuidString == itemId
                 }
+                guard let item, let nextSetIndex = item.remainingSetIndices(in: logs).first else { continue }
                 let phase = WorkoutPhase(rawValue: phaseRaw) ?? .strength
-                let parsedItemUUID = UUID(uuidString: itemId)
-                let existingItemLogs = allLogs.filter {
-                    $0.sessionId == sess.id && ($0.sessionItemId == parsedItemUUID || $0.equipmentKey == eqKey)
-                }
-                let nextSetIndex = existingItemLogs.count + 1
                 let newLog = WorkoutSetLog(
                     performedAt: action.createdAt,
                     equipmentKey: eqKey,
@@ -115,8 +103,9 @@ enum WidgetSyncService {
                     note: "",
                     isPR: false,
                     sessionId: sess.id,
-                    sessionItemId: parsedItemUUID
+                    sessionItemId: item.id
                 )
+                newLog.dayKey = sess.dayKey
                 modelContext.insert(newLog)
                 allLogs.append(newLog)
                 if let eq = equipmentsByKey[eqKey] {
@@ -128,21 +117,17 @@ enum WidgetSyncService {
                 if phase == .strength {
                     affectedPRPairs.insert("\(eqKey)|\(unit)")
                 }
-                affectedDayKeys.insert(action.dayKey)
+                affectedDayKeys.insert(sess.dayKey)
                 didMutate = true
 
             case let .extendRest(_, newRestEndsAt):
-                guard let sess = allSessions.first(where: {
-                    ($0.status == .inProgress) && (action.sessionId == nil || $0.id.uuidString == action.sessionId)
-                }) else { continue }
+                guard let sess = active, activeID == action.sessionId else { continue }
                 sess.restEndsAt = newRestEndsAt
                 sess.updatedAt = action.createdAt
                 didMutate = true
 
             case .skipRest:
-                guard let sess = allSessions.first(where: {
-                    ($0.status == .inProgress) && (action.sessionId == nil || $0.id.uuidString == action.sessionId)
-                }) else { continue }
+                guard let sess = active, activeID == action.sessionId else { continue }
                 sess.restEndsAt = nil
                 sess.updatedAt = action.createdAt
                 didMutate = true
@@ -221,7 +206,7 @@ enum WidgetSyncService {
         let todayTotalVolumeKg = Int(todayLogs.filter { $0.phase == .strength }.reduce(0.0) { $0 + $1.volumeInKg }.rounded())
 
         let activeSession = allSessions.first { $0.status == .inProgress }
-        let todayPlannedSession = allSessions.first { $0.dayKey == todayKey && $0.status == .planned }
+        let todayPlannedSessions = allSessions.filter { $0.dayKey == todayKey && $0.status == .planned }
         let todayCompletedSessions = allSessions.filter { $0.dayKey == todayKey && $0.status == .completed }
         let todayWeeklyEntry = WorkoutPlanResolver.resolveWeeklyEntry(for: now, entries: allWeeklyEntries)
 
@@ -238,7 +223,10 @@ enum WidgetSyncService {
             restEndsAt = live.restEndsAt
             let liveLogs = allLogs.filter { $0.sessionId == live.id }
             exercises = mapSessionItemsToProgress(live.plannedItems, sessionLogs: liveLogs)
-        } else if let planned = todayPlannedSession {
+        } else if todayPlannedSessions.count > 1 {
+            mode = .chooseSession
+            planTitle = "\(todayPlannedSessions.count) 场待开始"
+        } else if let planned = todayPlannedSessions.first {
             mode = .planned
             sessionId = planned.id.uuidString
             planTitle = planned.title.isEmpty ? "今日训练计划" : planned.title
@@ -298,11 +286,12 @@ enum WidgetSyncService {
         sessionLogs: [WorkoutSetLog]
     ) -> [WidgetExerciseProgress] {
         items.map { item in
-            let doneCount = sessionLogs.filter {
-                $0.sessionItemId == item.id || ($0.sessionItemId == nil && $0.equipmentKey == item.equipmentKey)
-            }.count
-            let total = max(1, item.rows.count)
-            let nextRow = item.rows.indices.contains(doneCount) ? item.rows[doneCount] : item.rows.last
+            let remaining = item.remainingSetIndices(in: sessionLogs)
+            let targets = remaining.compactMap { index -> WidgetExerciseProgress.Target? in
+                guard item.rows.indices.contains(index - 1) else { return nil }
+                let row = item.rows[index - 1]
+                return .init(weight: row.weight, reps: row.reps)
+            }
             return WidgetExerciseProgress(
                 id: item.id.uuidString,
                 equipmentKey: item.equipmentKey,
@@ -310,11 +299,12 @@ enum WidgetSyncService {
                 categoryKey: item.categoryKey,
                 phaseRaw: item.phaseRaw,
                 unit: item.unit,
-                targetWeight: nextRow?.weight ?? 0,
-                targetReps: nextRow?.reps ?? 10,
+                targetWeight: targets.first?.weight ?? item.rows.last?.weight ?? 0,
+                targetReps: targets.first?.reps ?? item.rows.last?.reps ?? 10,
                 isTimed: item.isTimed,
-                completedSets: doneCount,
-                totalSets: max(total, doneCount)
+                completedSets: item.targetSetsCount - remaining.count,
+                totalSets: item.targetSetsCount,
+                remainingTargets: targets
             )
         }
     }
